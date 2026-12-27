@@ -24,3 +24,22 @@ function installHostRandom(wasi, memory, counters, cpu) {
     }
   };
 }
+
+// Each CPU gets its own closure. Only count reads inside the VMGenID ISR on
+// this CPU. The final word is fresh host memory, never part of the snapshot.
+// Linux 7.4 arm64 extract_entropy() takes 32 bytes (24 + 8) via SMCCC.
+function generationIRQ(stats, cpu) {
+  const gate = stats.length - 1, at = cpu * 4;
+  let start = null;
+  return active => {
+    if (active) {
+      start = Atomics.load(stats, at + 2);
+      return;
+    }
+    if (start === null) return;
+    const delta = (Atomics.load(stats, at + 2) - start) >>> 0;
+    start = null;
+    const ok = delta === 32 && Atomics.load(stats, at + 3) === 0;
+    Atomics.compareExchange(stats, gate, 0, ok ? 1 : -1);
+  };
+}
