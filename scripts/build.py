@@ -100,6 +100,9 @@ def emulator(work, dest):
             apply(tree, 's16-web.patch')
         if name == 'microterm':
             apply(tree, 'poll-enhanced.patch')
+            apply(tree, 'clock-enhanced.patch')
+        else:
+            apply(tree, 'tinyarm-enhanced.patch')
         for path in LOCK[name]['files']:
             data = (tree/LOCK[name]['web']/path).read_bytes()
             if path == 'microterm-worker.js':
@@ -107,7 +110,8 @@ def emulator(work, dest):
                 data = data.replace(b'__WASM_TAG__', tag.encode())
             (dest/path).parent.mkdir(parents=True, exist_ok=True)
             (dest/path).write_bytes(data)
-    shutil.copyfile(SOURCE/'microterm-poll.js', dest/'microterm-poll.js')
+    for helper in ('microterm-clock.js', 'microterm-poll.js'):
+        shutil.copyfile(SOURCE/helper, dest/helper)
     print('Built TinyARM, MicroTerm workers and WASI shim:', tag)
 
 
