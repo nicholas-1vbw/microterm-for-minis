@@ -1,0 +1,99 @@
+name: Build and verify MicroTerm Enhanced
+
+on:
+  pull_request:
+    branches: [enhanced]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [enhanced]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microterm-enhanced-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  enhanced:
+    if: github.repository == 'nicholas-1vbw/microterm-for-minis'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      ZIG_SHA: 9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8
+      DIRECT_ZIG: '1'
+      PYTHONUNBUFFERED: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      # TinyARM's sole LFS file is an ISA reference archive under docs/.
+      GIT_LFS_SKIP_SMUDGE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Cache only the verified compiler archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig.tar.xz
+          key: zig-linux-arm64-${{ env.ZIG_SHA }}
+      - name: Install Zig 0.17.0 for Linux ARM64
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [[ ! -f zig.tar.xz ]]; then
+            curl --fail --show-error --silent --location --retry 4 --max-time 180 \
+              https://ziglang.org/download/0.17.0/zig-aarch64-linux-0.17.0.tar.xz -o zig.tar.xz
+          fi
+          echo "$ZIG_SHA  zig.tar.xz" | sha256sum -c -
+          mkdir zig
+          tar -xJf zig.tar.xz -C zig --strip-components=1
+          test "$(zig/zig version)" = 0.17.0
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Check firmware and enforce one published entry point
+        run: |
+          set -euo pipefail
+          test "$(git ls-files ':(glob)**/provider.js')" = provider.js
+          test "$(git ls-files ':(glob)**/files.json')" = files.json
+          test "$(git ls-files '*.wasm')" = files/tinyarm.wasm
+          zig fmt --check src/smccc_trng.zig
+          zig test src/smccc_trng.zig -O safe -j1
+          zig fmt --check src/vmgenid.zig
+          zig test src/vmgenid.zig -O safe -j1
+          zig fmt --check src/boot_seeds.zig
+          zig test src/boot_seeds.zig -O safe -j1
+      - name: Rebuild Enhanced from the locked sources and verify the whole tree
+        run: |
+          set -euo pipefail
+          test ! -e dist
+          python3 scripts/build.py build
+          # A source-only PR has no intermediate Wasm commit. Verify the staged
+          # tree on all builds and enforce published equality on enhanced.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            python3 scripts/build.py check
+          fi
+          python3 scripts/test-package.py dist
+          cd dist
+          sha256sum --quiet --check SHA256SUMS
+          sha256sum provider.js files/tinyarm.wasm files.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise KASLR, seed consumption and VMGenID on GICv2 and GICv3
+        run: |
+          node tests/vm-smoke.cjs dist 1 256
+          for round in 1 2 3 4; do
+            echo "Four-core boot $round"
+            node tests/vm-smoke.cjs dist 4 384
+          done
+      - name: Upload the verified Enhanced test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: enhanced-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
