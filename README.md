@@ -9,7 +9,9 @@ Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMin
 ## Enhanced features
 
 - WASI deadline scheduling and a guarded SMP monotonic clock, including under JIT collection. Run `mt-clock` as a standalone chat command to inspect the mode.
-- ARM SMCCC virtual TRNG backed by Web Crypto via WASI. `mt-rng` reports per-Worker counters, not generated data. This is a host CSPRNG, not a certified physical TRNG. Linux can use its built-in `smccc_trng` driver. This does **not** guarantee pre-PSCI KASLR seeding or mandatory reseeding on snapshot resume. Guest PID 1 is unchanged.
+- ARM SMCCC virtual TRNG backed by Web Crypto via WASI. `mt-rng` reports per-Worker counters, not generated data. This is a host CSPRNG, not a certified physical TRNG. Linux can use its built-in `smccc_trng` driver. The kernel and guest PID 1 are unchanged.
+- Cold boot fills separate `/chosen/rng-seed` and `/chosen/kaslr-seed` values in guest RAM with Web Crypto. Generation failures abort the boot. No seeds are stored in the build.
+- Snapshot restore rotates the VM Generation ID before starting the virtual CPUs. Before accepting new commands, the provider waits for the VMGenID IRQ to complete with successful host reads and a new Linux 7.4 reseed notification on HVC0. Missing confirmation (including when console notices are suppressed) rejects that resume. The next launch may cold boot. This does not freeze tasks already running inside the snapshot, or force application-private generators to reseed. Test before using with a different kernel.
 
 ## Install
 
