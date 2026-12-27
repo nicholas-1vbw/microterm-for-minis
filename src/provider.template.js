@@ -299,6 +299,10 @@ class MicroTermForMinis extends ComputerProvider {
   async *exec(req, ctx) {
     const page = await this.connect(ctx);
     if (ctx.signal.aborted) return;
+    if (req.command.trim() === 'mt-rng') {
+      const report = await page.evaluate('JSON.stringify(rngReport())', null, { signal: ctx.signal });
+      yield { stdout: report + '\n' }; yield { exit: 0 }; return;
+    }
     if (req.command.trim() === 'mt-clock') {
       const report = await page.evaluate('JSON.stringify(mtClock)', null, { signal: ctx.signal });
       yield { stdout: report + '\n' }; yield { exit: 0 }; return;

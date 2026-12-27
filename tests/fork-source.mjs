@@ -38,8 +38,10 @@ for (const [addr, expected] of [[base,base],[mirror,mirror],
       if (!opens && expected===base) assert(files['place1/tinyarm.wasm'].url.startsWith('https://cdn.jsdelivr.net/gh/nicholas-1vbw/'));
       return {reused:false,messages:async()=>[],evaluate:async(c,a)=>{
         if(c==='resumes') return false;
+        if(c==='JSON.stringify(mtClock)' || c==='JSON.stringify(rngReport())') return '{}';
         assert.equal(c,'start(arg)');assert.equal(a.manifest.id,pack);
-        assert.equal(a.memoryMB,768);
+        assert.equal(a.memoryMB,768);assert.equal(a.jitStep,0);
+        assert.equal(a.build,list.files['tinyarm.wasm'].sha256.slice(0,16));
         if(!opens++) {
           for(const n of ['microterm-worker.js','tinyarm.wasm']) assert(a.bring.includes(n));
           assert(!a.bring.some(n=>n.startsWith('rootfs-')));
@@ -54,7 +56,10 @@ for (const [addr, expected] of [[base,base],[mirror,mirror],
   assert.equal(C.fields.find(f=>f.key==='source').default,base);
   for(let i=0;i<2;i++) {
     const config={source:addr,memory:0.75,cores:4};
-    await new C().connect({config});
+    const request={command:i?'mt-clock':'mt-rng'};
+    for await (const msg of new C().exec(request,{config,signal:{aborted:false}})) {
+      if(msg.exit!==undefined) assert.equal(msg.exit,0);
+    }
   }
   assert.equal(opens,2);assert.deepEqual(requests,[expected+'/files.json']);
 }
