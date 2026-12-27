@@ -1,4 +1,12 @@
-# Building MicroTerm for Minis (unofficial)
+# Building MicroTerm Enhanced
+
+The `enhanced` branch tracks the upstream provider version. Keep fork changes in a linear feature stack. `src/` and `patches/` are inputs; root `provider.js`, `files.json` and `files/` are generated, not hand-merged. `scripts/build.py build` applies the poll, SMP clock, JIT and SMCCC changes to locked upstream inputs. Use `GIT_LFS_SKIP_SMUDGE=1` to skip the optional ISA documentation archive.
+
+For an upstream rebase, replay the feature commits without the final generated-files commit on a temporary branch. After resolving source conflicts, run the build below, copy the reviewed `dist/provider.js`, `dist/files.json` and `dist/files/` into the root, remove obsolete generated assets, then run `python3 scripts/build.py check` and `python3 scripts/test-package.py dist`. Commit only those generated paths last. Do not merge old feature branches containing the previous history. Check a real device separately before installing an update.
+
+To reproduce the unmodified release independently, use a separate clean checkout of the upstream tag and its own `BUILDING.md`.
+
+## Upstream build tools
 
 This tree builds the published provider and its emulator artifacts from the source code here and from two pinned upstream projects. The upstream web UI, terminal renderer and networking service are not required. The project is not affiliated with or endorsed by xlab.
 
