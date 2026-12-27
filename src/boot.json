@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
-  "id": "minis-machine",
+  "id": "microterm-enhanced",
   "label": "minis-machine",
   "distro": "custom",
   "variant": "default",
-  "version": "20261226145744-dev",
+  "version": "5cabe742dce51cd9fcb5af054f08d3041cb1a207",
   "image": "minis-microterm:latest",
   "emulator": "tinyarm",
   "vmArch": "aarch64",
