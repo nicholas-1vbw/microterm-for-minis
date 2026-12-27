@@ -1,3 +1,5 @@
 files/** -text
 files.json -text
 patches/*.patch whitespace=-blank-at-eol
+# Unified diffs use a single space on blank context lines.
+patches/*-enhanced.patch -text whitespace=-blank-at-eol
