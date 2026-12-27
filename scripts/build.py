@@ -88,6 +88,8 @@ def emulator(work, dest):
     apply(arm, 's16.patch')
     apply(arm, 'balloon.patch')
     apply(arm, 'smccc-enhanced.patch')
+    apply(arm, 'vmgenid-enhanced.patch')
+    shutil.copyfile(SOURCE/'vmgenid.zig', arm/'src/tinyarm/vmgenid.zig')
     shutil.copyfile(SOURCE/'smccc_trng.zig', arm/'src/tinyarm/smccc_trng.zig')
     if os.environ.get('DIRECT_ZIG') == '1':
         run('sh', ROOT/'scripts/zig-direct.sh', cwd=arm)
@@ -104,6 +106,7 @@ def emulator(work, dest):
             apply(tree, 'poll-enhanced.patch')
             apply(tree, 'clock-enhanced.patch')
             apply(tree, 'host-rng-enhanced.patch')
+            apply(tree, 'vmgenid-web-enhanced.patch')
         else:
             apply(tree, 'tinyarm-enhanced.patch')
         for path in LOCK[name]['files']:

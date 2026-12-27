@@ -163,7 +163,7 @@ class MicroTermForMinis extends ComputerProvider {
     // Old inline installs did not cache Worker URLs. Re-fetch once, even when
     // checksums are identical. Do not use an inline-era list for rollback.
     const saved = host.store.get('files');
-    const inline = saved && !saved.externalWorkers && saved.manifest?.id === 'microterm-enhanced'
+    const inline = saved && saved.externalWorkers !== 'vmgenid-v1' && saved.manifest?.id === 'microterm-enhanced'
       && ['1.0.0', '1.0.2'].includes(saved.by);
     const kept = inline ? null : saved;
     const list = await this.listing(config, kept, fresh);
@@ -232,6 +232,7 @@ class MicroTermForMinis extends ComputerProvider {
             this.failed = {};
           }
           // Other files than before, after an update: with those it had, then.
+          if (String(e.message).includes('VMGenID:')) throw e;
           if (!kept || fresh || list.by === kept.by || !this.places(config.source).includes(kept.base)) throw e;
           console.warn('the new emulator files did not start:', e.message);
           this.asked = Promise.resolve(kept);
@@ -247,7 +248,7 @@ class MicroTermForMinis extends ComputerProvider {
     this.page = page;
     this.agent = how.version || 1;
     // For a machine that runs already they are for its next start.
-    if (list !== kept && (fresh || !page.reused)) host.store.set('files', { ...list, externalWorkers: true });
+    if (list !== kept && (fresh || !page.reused)) host.store.set('files', { ...list, externalWorkers: 'vmgenid-v1' });
     if (bring.length && !page.reused) host.store.set('brought', version);
     if (!page.reused) console.log('machine ready', JSON.stringify(how), 'JIT step', this.jit(config).step);
     if (how.system) host.store.set('installed', system.file.url);

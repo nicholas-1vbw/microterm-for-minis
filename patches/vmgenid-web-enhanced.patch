@@ -1,0 +1,20 @@
+--- a/webapp/public/tinyarm/microterm-worker.js
++++ b/webapp/public/tinyarm/microterm-worker.js
+@@ -2390,6 +2390,7 @@
+       }
+ 
+       importObj.tinyarm_host = {
++        vmgenid_irq: generationIRQ(message.rngStats, 0),
+         tinyarm_wasm_spawn_cpu(cpuIndex, arg, stackTop) {
+           if (!mailbox || cpuIndex < 1 || cpuIndex >= smpCount) return -1;
+           const slot = cpuIndex * 4;
+--- a/webapp/public/tinyarm/microterm-cpu-worker.js
++++ b/webapp/public/tinyarm/microterm-cpu-worker.js
+@@ -171,6 +171,7 @@
+     }
+ 
+     const tinyarmHost = {
++      vmgenid_irq: generationIRQ(msg.rngStats, cpuIndex),
+       tinyarm_wasm_spawn_cpu: () => -1,
+       ...(jitHost ? jitHost.imports() : {}),
+     };
