@@ -85,6 +85,8 @@ def emulator(work, dest):
     web = upstream('microterm', work/'microterm')
     apply(arm, 'emulator.patch')
     apply(arm, 's16.patch')
+    apply(arm, 'smccc-enhanced.patch')
+    shutil.copyfile(SOURCE/'smccc_trng.zig', arm/'src/tinyarm/smccc_trng.zig')
     if os.environ.get('DIRECT_ZIG') == '1':
         run('sh', ROOT/'scripts/zig-direct.sh', cwd=arm)
     else:
@@ -99,10 +101,13 @@ def emulator(work, dest):
         if name == 'microterm':
             apply(tree, 'poll-enhanced.patch')
             apply(tree, 'clock-enhanced.patch')
+            apply(tree, 'host-rng-enhanced.patch')
         else:
             apply(tree, 'tinyarm-enhanced.patch')
         for path in LOCK[name]['files']:
             data = (tree/LOCK[name]['web']/path).read_bytes()
+            if path in ('microterm-worker.js', 'microterm-cpu-worker.js'):
+                data = (SOURCE/'host-rng.js').read_bytes() + data
             if path == 'microterm-worker.js':
                 require(data.count(b'__WASM_TAG__') == 1, 'Worker must reference this Wasm build')
                 data = data.replace(b'__WASM_TAG__', tag.encode())

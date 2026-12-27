@@ -6,6 +6,11 @@ Fork of [MicroTerm for Minis](https://github.com/xwl2256-commits/microterm-for-m
 
 Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMinis) on iPhone. This independent computer provider adapts the browser workers from [MicroTerm](https://trylle.com/xlab/microterm) and the [TinyARM](https://trylle.com/xlab/tinyarm) emulator by xlab. It is not an official release of either project. No remote machine is required.
 
+## Enhanced features
+
+- WASI deadline scheduling and a guarded SMP monotonic clock, including under JIT collection. Run `mt-clock` as a standalone chat command to inspect the mode.
+- ARM SMCCC virtual TRNG backed by Web Crypto via WASI. `mt-rng` reports per-Worker counters, not generated data. This is a host CSPRNG, not a certified physical TRNG. Linux can use its built-in `smccc_trng` driver. This does **not** guarantee pre-PSCI KASLR seeding or mandatory reseeding on snapshot resume. Guest PID 1 is unchanged.
+
 ## Install
 
 1. In a compatible iOS build of Minis, open **Settings → Computers → + → Add a Custom Computer Provider**. Review [provider.js](provider.js) and import this address:

@@ -28,6 +28,10 @@ Not included in this distribution: runc, vmtouch, and the optional precompiled c
 
 The s16 patches modify the pinned xlab TinyARM sources under Apache-2.0. `patches/s16.patch` changes the CPU decode cache and Wasm JIT compiler/runtime for heat retention, code revalidation across mappings, a larger slot budget only for the small-region path and optional eight-block regions. `patches/s16-web.patch` selects the small-region compilation policy in the JIT host for WebKit without URLPattern. The modified MicroTerm worker embeds the matching Wasm tag. The upstream projects do not sponsor this adaptation.
 
+## Enhanced fork changes
+
+The Enhanced fork adds WASI poll and clock fixes, JIT clock preservation, and a Web Crypto bridge to the MicroTerm Workers. TinyARM also includes a WASI-only virtual SMCCC TRNG firmware interface. See the `*-enhanced.patch` files and `src/smccc_trng.zig`. The original boot image, agent and kernel are unchanged.
+
 ## Changes made to upstream files
 
 The following changes are marked in each file. Each modified JavaScript file starts with a `Modified for the Minis iPhone provider` comment that names the upstream project. `tinyarm.wasm` is binary and cannot carry a comment; this section is its modification notice.

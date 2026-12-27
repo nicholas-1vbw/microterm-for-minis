@@ -377,6 +377,13 @@ async function bringFiles(names, places) {
   await Promise.all([1, 2, 3, 4].map(async () => { while (left.length) await bringFile(left.shift(), places); }));
 }
 
+let rngStats;
+function rngReport() {
+  return {clock:mtClock, counters:Array.from({length:rngStats.length/4},(_,cpu)=>{
+    const [installed,calls,bytes,errors]=Array.from({length:4},(_,i)=>Atomics.load(rngStats,cpu*4+i)>>>0);
+    return {cpu,installed,calls,bytes,errors};
+  })};
+}
 const mtClock = { events: [] };
 async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, repositories, noSystem, bring, places, jit, os }) {
   const t0 = performance.now(), notes = [];
@@ -394,6 +401,7 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   });
   disk.onmessage = e => { if (e.data.type === 'io-error') { notes.push('disk ' + e.data.op + ' at ' + e.data.offset + ': ' + e.data.error); console.error(notes.at(-1)); } };
 
+  rngStats=new Int32Array(new SharedArrayBuffer(cores*16));
   const input = new SharedArrayBuffer(8 + RING);
   ringCtl = new Int32Array(input, 0, 2); ring = new Uint8Array(input, 8);
   const up = once('up'), mode = once('mode');
@@ -432,7 +440,7 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   // use (it takes 170 MB with 4 cores, 300 MB with 8). Not said to be iOS, or the machine would get 384 MB.
   vm.postMessage({
     type: 'boot', wasmUrl: 'tinyarm.wasm', packBaseUrl: new URL('.', location.href).href, manifest, env: [], enableNet: false, jitEnabled: jit !== false, isIOS: false, guestRamMiB: memoryMB, maxMemoryPages: (memoryMB + 512) * 16,
-    args: ['-config', '/pack/config', '-console-channel', '1', ...(cores > 1 ? ['-smp', String(cores)] : [])], stdinBuffer: input,
+    args: ['-config', '/pack/config', '-console-channel', '1', ...(cores > 1 ? ['-smp', String(cores)] : [])], rngStats, stdinBuffer: input,
     dataDisk: { ctrlSab: diskCtl, payloadSab: diskData, sizeBytes: ready.sizeBytes, opPort: link.port2 }, phoneFiles
   }, phoneFiles ? [link.port2, phoneFiles.port] : [link.port2]);
   const how = await Promise.race([mode, dead]), t1 = performance.now();
