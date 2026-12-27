@@ -18,6 +18,12 @@
 //   the machine has no network card, its connections, datagrams and pings
 //   are made by the phone.
 
+const FORK_SOURCE = 'https://raw.githubusercontent.com/nicholas-1vbw/microterm-for-minis/enhanced';
+// Only the two Enhanced defaults from before manifest discovery. Leave user mirrors alone.
+const OLD_SOURCES = [
+  'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/166b5712aab28ff9fdf99e2b963db01210205925',
+  'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/3871d54d7c59d6bb6b0a94e163ef2df64da614fc'
+];
 const PAGE = __EMBEDDED_PAGE__;
 const ENTRY = 'http://127.0.0.1:7080';
 const ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz';
@@ -47,8 +53,8 @@ if (/cpu-worker/.test(self.location)) {
 }` : '');
 
 class MicroTermForMinis extends ComputerProvider {
-  static id = 'io.github.xwl2256-commits.microterm-for-minis';
-  static name = 'MicroTerm for Minis (unofficial)';
+  static id = 'local.minis.microterm-enhanced';
+  static name = 'MicroTerm Enhanced';
   static version = '1.0.3';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
@@ -63,7 +69,7 @@ class MicroTermForMinis extends ComputerProvider {
   };
   static fields = [
     { key: 'system', type: 'text', label: 'Alpine System', required: true, default: ALPINE, help: 'A root file system for arm64 (.tar.gz) from Alpine or a mirror. Used once, for a new computer; its packages come from the same place.' },
-    { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: 'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/main', help: 'The address of the folder with files.json. Needed for the first start only.' },
+    { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: FORK_SOURCE, help: 'The address of the folder with files.json. Needed for the first start only.' },
     { key: 'cores', type: 'number', label: 'CPU Cores', default: 4 },
     { key: 'memory', type: 'number', label: 'Memory (GB)', placeholder: 'Automatic', help: 'From 0.5 to 1. Empty: 1, or 0.5 on an iPhone with 4 GB of memory. Before iOS 26 it is always 0.5. The emulator needs some more on top. With too much for this phone, iOS ends the computer when it fills its memory.' },
     { key: 'jit', type: 'toggle', label: 'JIT Compilation', default: true, help: 'Programs run several times as fast with it. Leave it on: if iOS ends this computer while it starts, it goes on with less of it by itself.' }
@@ -85,7 +91,8 @@ class MicroTermForMinis extends ComputerProvider {
   // people share it (429), and some networks reach only one of the two: a folder in
   // a GitHub repository is also at jsDelivr, and the other way round.
   places(source) {
-    const base = source.trim().replace(/\/+$/, '');
+    const url = source.trim().replace(/\/+$/, '');
+    const base = OLD_SOURCES.includes(url) ? FORK_SOURCE : url;
     const at = /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/(?:refs\/(?:heads|tags)\/)?([^/]+)(\/.*)?$/.exec(base)
       || /^https:\/\/[a-z]+\.jsdelivr\.net\/gh\/([^/]+\/[^/@]+)@([^/]+)(\/.*)?$/.exec(base);
     if (!at) return [base];
@@ -153,7 +160,14 @@ class MicroTermForMinis extends ComputerProvider {
 
   async machine(config, signal, fresh) {
     if (!host.phone) throw new Error('this version of the app is too old for this file');
-    const kept = host.store.get('files'), list = await this.listing(config, kept, fresh);
+    // Old inline installs did not cache Worker URLs. Re-fetch once, even when
+    // checksums are identical. Do not use an inline-era list for rollback.
+    const saved = host.store.get('files');
+    const inline = saved && !saved.externalWorkers && saved.manifest?.id === 'microterm-enhanced'
+      && ['1.0.0', '1.0.2'].includes(saved.by);
+    const kept = inline ? null : saved;
+    const list = await this.listing(config, kept, fresh);
+    if (list.manifest.id === 'minis-machine' || list.manifest.id === 'microterm-smccc-lab') throw new Error('Use the Enhanced files.json; this manifest selects another disk.');
     const system = await this.system(config);
     // Before the first start with them the page brings the files here, each from the
     // first place that gives it: the app keeps them by their checksums, whatever the
@@ -162,7 +176,7 @@ class MicroTermForMinis extends ComputerProvider {
     const version = names.map(name => list.files[name].sha256.slice(0, 8)).join('');
     // A list from before an update of this file is of files that this phone has, and
     // perhaps of one that was never used and so is not here.
-    const bring = list.by !== this.constructor.version || host.store.get('brought') === version ? [] : names.filter(name => !image(name) || !host.store.get('installed'));
+    const bring = list.by !== this.constructor.version || (saved === kept && host.store.get('brought') === version) ? [] : names.filter(name => !image(name) || !host.store.get('installed'));
     const places = bring.length ? [list.base, ...this.places(config.source).filter(p => p !== list.base)] : [list.base];
     const cores = Math.min(Math.max(Math.trunc(config.cores || 4), 1), 8);
     // iOS ends the page when it takes too much: above 2 GB since iOS 26, above 1.5 GB
@@ -233,7 +247,7 @@ class MicroTermForMinis extends ComputerProvider {
     this.page = page;
     this.agent = how.version || 1;
     // For a machine that runs already they are for its next start.
-    if (list !== kept && (fresh || !page.reused)) host.store.set('files', list);
+    if (list !== kept && (fresh || !page.reused)) host.store.set('files', { ...list, externalWorkers: true });
     if (bring.length && !page.reused) host.store.set('brought', version);
     if (!page.reused) console.log('machine ready', JSON.stringify(how), 'JIT step', this.jit(config).step);
     if (how.system) host.store.set('installed', system.file.url);
