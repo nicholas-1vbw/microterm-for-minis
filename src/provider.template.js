@@ -216,7 +216,7 @@ class MicroTermForMinis extends ComputerProvider {
       try {
         if (!page.reused) this.page = null;
         if (!this.page) resumed = await page.evaluate('resumes', null, { signal });
-        how = await page.evaluate('start(arg)', { manifest: list.manifest, cores, memoryMB, diskMB: DISK_MB, repositories: system.repositories, noSystem: system.problem,
+        how = await page.evaluate('start(arg)', { manifest: list.manifest, build: list.files['tinyarm.wasm']?.sha256.slice(0, 16), jitStep: jit.step, cores, memoryMB, diskMB: DISK_MB, repositories: system.repositories, noSystem: system.problem,
           bring: bring.map(as).filter(name => files[name]), places: places.length, jit: jit.step < 2, os: os && 'iOS ' + os }, { timeout: 290000, signal });
         ready = Date.now();
       } catch (e) {
@@ -299,6 +299,10 @@ class MicroTermForMinis extends ComputerProvider {
   async *exec(req, ctx) {
     const page = await this.connect(ctx);
     if (ctx.signal.aborted) return;
+    if (req.command.trim() === 'mt-clock') {
+      const report = await page.evaluate('JSON.stringify(mtClock)', null, { signal: ctx.signal });
+      yield { stdout: report + '\n' }; yield { exit: 0 }; return;
+    }
     const jit = this.jit(ctx.config);
     if (ctx.config.jit !== false && jit.step === 2 && !jit.told) {
       host.store.set('jit', Object.assign(host.store.get('jit'), { told: true }));
