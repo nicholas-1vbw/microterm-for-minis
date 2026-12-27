@@ -74,7 +74,15 @@ function browser() {
   globalThis.fetch = async url => {
     const file = local(url);
     if (!fs.existsSync(file)) return new Response(null, {status: 404}); // optional JIT library
-    const body = fs.readFileSync(file);
+    let body = fs.readFileSync(file);
+    // The HVC console can miss early printk lines. In the test guest only,
+    // replay the kernel's KASLR decision from dmesg, then exec normal init.
+    // The pattern deliberately cannot match its own command-line echo.
+    if (file === path.join(files, 'config')) {
+      const command = `/bin/dmesg | /bin/grep -E 'KASL[R] (enabled|disabled)'; exec /sbin/init`;
+      const args = 'init=/bin/sh -- -c ' + JSON.stringify(command);
+      body = Buffer.from(body.toString().replace('init=/sbin/init', JSON.stringify(args).slice(1,-1)));
+    }
     return new Response(body, {headers: {
       'content-length': String(body.length),
       'content-type': file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream',
@@ -92,6 +100,35 @@ function browser() {
     }
   };
   importScripts(entry);
+  // Observe only property metadata and post-consumption clearing. No copies,
+  // fingerprints, addresses or contents of seed bytes leave the Worker.
+  if (fds) {
+    const install = globalThis.installHostRandom, send = globalThis.postMessage;
+    let rng, kaslr;
+    globalThis.installHostRandom = (wasi, memory, ...args) => {
+      install(wasi, memory, ...args);
+      const get = wasi.random_get;
+      wasi.random_get = (ptr, n) => {
+        const rc = get(ptr, n);
+        const pos = ptr >>> 0;
+        if (!rc && pos >= 12 && (n === 32 || n === 8)) {
+          const v = new DataView(memory().buffer);
+          if (v.getUint32(pos-12) === 3 && v.getUint32(pos-8) === n) {
+            if (n === 32 && !rng) rng = () => {
+              for (let i=pos-12; i<pos+n; i+=4) if (v.getUint32(i)!==4) return false;
+              return true; // FDT_NOP
+            };
+            if (n === 8 && !kaslr) kaslr = () => v.getUint32(pos)===0 && v.getUint32(pos+4)===0;
+          }
+        }
+        return rc;
+      };
+    };
+    globalThis.postMessage = (m, transfer) => {
+      if (m.type === 'snapshot-saved') m.seedsCleared = Boolean(rng?.() && kaslr?.());
+      send(m, transfer);
+    };
+  }
   parentPort.on('message', data => self.onmessage({data}));
 }
 
@@ -124,7 +161,7 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
   let timer, poll;
   try {
     await new Promise((resolve, reject) => {
-      let mode = false, requested = false, stage = 'loading worker';
+      let kaslr = false, mode = false, requested = false, stage = 'loading worker';
       const fail = reason => reject(new Error(`${phase}: ${reason} (${stage})`));
       timer = setTimeout(() => fail('timeout; gate='+Atomics.load(rngStats,cores*4)), resume ? 30000 : 55000);
       worker.once('error', () => fail('uncaught worker error'));
@@ -132,6 +169,8 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
       const read = consoleReader((ch, text) => {
         if (!mode) return fail('output before boot mode');
         if (ch === 0) {
+          if (!resume && text.includes('KASLR disabled')) return fail('KASLR disabled');
+          if (text.includes('KASLR enabled')) kaslr = true;
           if (text.includes('Kernel panic')) return fail('kernel panic');
           if (text.includes('crng reseeded due to virtual machine fork')) {
             if (!resume) return fail('unexpected fork on cold boot');
@@ -157,7 +196,7 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
         if (resume || requested) return;
         // Queue one request. TinyARM polls stdin only after its init handshake,
         // before a data disk or interactive shell would be needed.
-        if (ch === 0 ? !text.includes('Run /sbin/init as init process') : !text.includes('minis-agent up')) return;
+        if (ch === 0 ? !kaslr : !text.includes('minis-agent up')) return;
         requested = true;
         stage = 'waiting for snapshot acknowledgement';
         const ctrl = new Int32Array(stdinBuffer, 0, 2);
@@ -183,6 +222,8 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
         }
         if (m.type === 'stdout') read(m.buffer);
         if (m.type === 'snapshot-saved') {
+          if (!kaslr) return fail('KASLR enablement not confirmed; seed consumption='+m.seedsCleared);
+          if (!m.seedsCleared) return fail('FDT seed consumption not confirmed');
           if (!requested || !m.ok || !(m.snapshotBytes > 4096) ||
               fs.fstatSync(fds['snapshot.bin']).size !== m.snapshotBytes) return fail('snapshot failed');
           resolve();
@@ -214,7 +255,7 @@ async function main() {
     scratch(fds);
     const options = {files: path.resolve(dist, 'files'), manifest, cores, guestRamMiB, fds};
     await run(options, false);
-    console.log('OK: Linux cold boot and live snapshot');
+    console.log('OK: Linux cold boot, KASLR enabled, both FDT seed fields consumed and live snapshot');
     for (let i=0;i<2;i++) await run(options, true);
     console.log('OK: Linux snapshot restored; HVC0 confirmed VM fork reseed');
   } finally {

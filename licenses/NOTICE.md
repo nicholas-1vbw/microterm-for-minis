@@ -30,7 +30,7 @@ The s16 patches modify the pinned xlab TinyARM sources under Apache-2.0. `patche
 
 ## Enhanced fork changes
 
-The Enhanced fork adds WASI poll and clock fixes, JIT clock preservation, and a Web Crypto bridge to the MicroTerm Workers. TinyARM also includes a WASI-only virtual SMCCC TRNG firmware interface. See the `*-enhanced.patch` files and `src/smccc_trng.zig`. The original boot image, agent and kernel are unchanged.
+The Enhanced fork adds WASI poll and clock fixes, JIT clock preservation, and a Web Crypto bridge to the MicroTerm Workers. TinyARM also includes a WASI-only virtual SMCCC TRNG firmware interface, VMGenID resume notification and fresh device-tree boot seeds. See the `*-enhanced.patch` files and `src/smccc_trng.zig`. The original boot image, agent and kernel are unchanged.
 
 ## Changes made to upstream files
 

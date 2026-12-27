@@ -87,6 +87,8 @@ def emulator(work, dest):
     apply(arm, 's16.patch')
     apply(arm, 'smccc-enhanced.patch')
     apply(arm, 'vmgenid-enhanced.patch')
+    apply(arm, 'boot-seeds-enhanced.patch')
+    shutil.copyfile(SOURCE/'boot_seeds.zig', arm/'src/tinyarm/boot_seeds.zig')
     shutil.copyfile(SOURCE/'vmgenid.zig', arm/'src/tinyarm/vmgenid.zig')
     shutil.copyfile(SOURCE/'smccc_trng.zig', arm/'src/tinyarm/smccc_trng.zig')
     if os.environ.get('DIRECT_ZIG') == '1':
