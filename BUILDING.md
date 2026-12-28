@@ -48,12 +48,28 @@ node tests/update.mjs
 node tests/s16.mjs
 node tests/balloon.mjs
 node tests/idle.mjs
+node tests/poll-oneoff.cjs
+node tests/poll-oneoff.cjs --real
+node tests/clock.cjs
+node tests/clock-smp.cjs
+node tests/host-rng.mjs .
+node tests/resume-gate.mjs
+for unit in smccc_trng vmgenid boot_seeds; do zig test "src/$unit.zig" -O safe -j1; done
+# After building, use Node 24+ to boot the Linux image in Workers with private temporary files.
+node tests/vm-smoke.cjs dist 1 256
+node tests/vm-smoke.cjs dist 4 384
 (cd src/agent && go test ./...)
 ```
 
 The JavaScript tests use Node only and cover provider logic, data transport and update rollback. The Go tests run the network-independent unit tests. A few tests requiring Minis or an iPhone bridge are skipped on a normal host. These tests are offline logic checks, not a replacement for a real-device test.
 
 For a visual/device test use a separate computer in Minis pointing at the generated provider on a trusted local HTTPS URL or a staging branch; do not change default URLs in the source for testing. Never enable Phone Network blindly: the guest has all capabilities listed in the provider: it can see chat files and use the phone's commands.
+
+## Runtime checks
+
+Use `scripts/build.py build` and `check` for the runtime, including the added patches and `src/*.zig` files. The kernel accepts separate `/chosen/rng-seed` and `/chosen/kaslr-seed` values on cold boot. The Node smoke test replays early KASLR messages with a test-only init command, checks that both FDT fields were consumed, and restores a live snapshot twice. It does not run the iOS bridge or attach a personal data disk.
+
+On a device, check `dmesg` for `KASLR enabled`, `smccc_trng` in `/sys/class/misc/hw_random/rng_current`, and the `vmgenid` IRQ and a new kernel reseed notice after restoring. Snapshot gating is specific to the supplied Linux 7.4 image (32 bytes of SMCCC reads during the handler plus the HVC0 notice). Suppressed console output can reject a resume. The gate applies to new commands, not guest tasks already in a snapshot or userspace PRNG state. Web Crypto is not a certified physical TRNG. The original PID 1 entropy workaround is unchanged.
 
 ## Source layout
 
