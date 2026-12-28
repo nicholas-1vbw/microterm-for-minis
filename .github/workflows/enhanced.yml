@@ -74,9 +74,9 @@ jobs:
           set -euo pipefail
           test ! -e dist
           python3 scripts/build.py build
-          # A source-only PR has no intermediate Wasm commit. Verify the staged
-          # tree on all builds and enforce published equality on enhanced.
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          # A source-only branch has no intermediate Wasm commit. Verify the
+          # staged tree on every build and enforce published equality on enhanced.
+          if [[ "$GITHUB_REF" == refs/heads/enhanced ]]; then
             python3 scripts/build.py check
           fi
           python3 scripts/test-package.py dist
@@ -90,6 +90,10 @@ jobs:
             echo "Four-core boot $round"
             node tests/vm-smoke.cjs dist 4 384
           done
+      - name: Exercise Linux DISCARD on an isolated mock OPFS disk
+        run: |
+          node tests/trim-vm.cjs dist 1
+          node tests/trim-vm.cjs dist 2
       - name: Upload the verified Enhanced test package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
