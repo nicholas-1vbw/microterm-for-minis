@@ -23,7 +23,7 @@ python3 scripts/build.py build
 python3 scripts/build.py check
 ```
 
-`build` fetches the exact commits, applies `patches/emulator.patch`, `patches/s16.patch` and `patches/balloon.patch` in this order, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. The last worker delta is `patches/s16-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts, the kernel among them (they do not change for provider-level fixes).
+`build` fetches the exact commits, applies `patches/emulator.patch`, `patches/s16.patch`, `patches/balloon.patch` and the SMCCC, VMGenID, boot seed and discard patches, then compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`. The TinyARM worker patches are applied in order: `tinyarm-web.patch`, `s16-web.patch`, `jit-clock.patch`. The MicroTerm worker patches add polling, clock, host randomness, restore and discard support after `microterm-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts, the kernel among them (they do not change for provider-level fixes).
 
 The build verifies JS syntax with Node, verifies the Wasm module with V8, checks the Wasm ABI tag embedded in the worker, checks all sizes and SHA-256 values, and checks decompressed kernel/boot ISO hashes. This is not an iOS runtime test; test a published candidate on a device or simulator before changing the live provider.
 
@@ -58,6 +58,9 @@ for unit in smccc_trng vmgenid boot_seeds; do zig test "src/$unit.zig" -O safe -
 # After building, use Node 24+ to boot the Linux image in Workers with private temporary files.
 node tests/vm-smoke.cjs dist 1 256
 node tests/vm-smoke.cjs dist 4 384
+node tests/opfs-discard.cjs dist
+node tests/trim-vm.cjs dist 1
+node tests/trim-vm.cjs dist 2
 (cd src/agent && go test ./...)
 ```
 
