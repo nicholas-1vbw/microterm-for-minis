@@ -70,13 +70,16 @@ jobs:
           zig fmt --check src/boot_seeds.zig
           zig test src/boot_seeds.zig -O safe -j1
       - name: Rebuild Enhanced from the locked sources and verify the whole tree
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           test ! -e dist
           python3 scripts/build.py build
-          # A source-only branch has no intermediate Wasm commit. Verify the
-          # staged tree on every build and enforce published equality on enhanced.
-          if [[ "$GITHUB_REF" == refs/heads/enhanced ]]; then
+          # Source-only candidates need no interim artifact commit. When a PR
+          # ships artifacts, verify their exact bytes before it can be merged.
+          if [[ "$GITHUB_REF" == refs/heads/enhanced ]] ||
+             { [[ -n "$PR_BASE_SHA" ]] && ! git diff --quiet "$PR_BASE_SHA" HEAD -- provider.js files.json files/; }; then
             python3 scripts/build.py check
           fi
           python3 scripts/test-package.py dist

@@ -2,7 +2,7 @@
 
 Fork of [MicroTerm for Minis](https://github.com/xwl2256-commits/microterm-for-minis). The provider version follows upstream. Fork revisions are Git commits, not upstream releases. This branch has one installer, one manifest and one emulator. The asset source is the root of `enhanced`; the upstream loader resolves `files.json` and `files/` there.
 
-**Existing Enhanced users:** back up your files and import the URL below into the existing provider. Do not delete your computer. The disk ID is preserved. The first start needs a connection to populate the external Worker cache. The two old default URLs migrate at runtime; custom mirrors must serve this fork's files. For an update with the same version number, re-import the installer and run the computer test to refresh the list. A different Wasm build cold boots rather than resuming an incompatible snapshot.
+**Existing Enhanced users:** back up your files and import the URL below into the existing provider. Do not delete your computer. The disk ID is preserved. The first start needs a connection to populate the external Worker cache. The two old default URLs migrate at runtime; custom mirrors must serve this fork's files. For an update with the same version number, re-import the installer if its file changed, then run the computer test to refresh `files.json` and its assets. If the installer is unchanged, the computer test alone is enough. A different Wasm build cold boots rather than resuming an incompatible snapshot.
 
 Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMinis) on iPhone. This independent computer provider adapts the browser workers from [MicroTerm](https://trylle.com/xlab/microterm) and the [TinyARM](https://trylle.com/xlab/tinyarm) emulator by xlab. It is not an official release of either project. No remote machine is required.
 
@@ -12,6 +12,12 @@ Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMin
 - ARM SMCCC virtual TRNG backed by Web Crypto via WASI. `mt-rng` reports per-Worker counters, not generated data. This is a host CSPRNG, not a certified physical TRNG. Linux can use its built-in `smccc_trng` driver. The kernel and guest PID 1 are unchanged.
 - Cold boot fills separate `/chosen/rng-seed` and `/chosen/kaslr-seed` values in guest RAM with Web Crypto. Generation failures abort the boot. No seeds are stored in the build.
 - Snapshot restore rotates the VM Generation ID before starting the virtual CPUs. Before accepting new commands, the provider waits for the VMGenID IRQ to complete with successful host reads and a new Linux 7.4 reseed notification on HVC0. Missing confirmation (including when console notices are suppressed) rejects that resume. The next launch may cold boot. This does not freeze tasks already running inside the snapshot, or force application-private generators to reseed. Test before using with a different kernel.
+
+### Reclaiming disk space
+
+- Linux DISCARD requests now reach the persistent OPFS data disk. Deleting files makes space reusable in Linux; the backing files shrink when TRIM runs. The guest's existing periodic TRIM can do this while the VM is running. To request it immediately on the bundled Alpine system, run `fstrim -v /proc/1/root/run/data` as root; this targets the ext4 data mount, not the overlay at `/`.
+- TRIM removes fully discarded extent files and truncates discarded tails. It leaves free ranges in the middle of a file alone. The virtual capacity, 8 MiB extent format and existing disks are unchanged. This is not a reset and does not clear snapshots or caches.
+- `fstrim` reports what Linux submitted, not how many bytes OPFS or iOS reclaimed. Snapshots are counted separately from the data disk. There is no new button in Minis Settings.
 
 ## Install
 
