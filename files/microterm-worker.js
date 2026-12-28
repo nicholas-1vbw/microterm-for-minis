@@ -45,7 +45,7 @@ function generationIRQ(stats, cpu) {
 }
 // Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
 if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
-self.WASM_TAG = '9be46e796f2c018f';
+self.WASM_TAG = '34c3d5c5427c47fc';
 /* global WASI, ConsoleStdout, Directory, File, Fd, PreopenDirectory, wasi, TinyArmJitHost */
 /* Microterm TinyARM Wasm + SMP + JIT + Chunked R2/OPFS + Workspace + WSNet Worker */
 
@@ -121,6 +121,13 @@ let opfsRootfsHandle = null;
 let opfsDiskPort = null;
 let opfsDiskCtrl = null;
 let opfsDiskInode = null;
+
+function discardDiskRange(wasiInstance, dataDiskInode, fd, offset, length) {
+  const target = wasiInstance.fds[fd >>> 0];
+  if (!dataDiskInode || !(target instanceof OpenOpfsSparseDiskFile) || target.inode !== dataDiskInode) return -1;
+  if (offset < 0n || length <= 0n || offset + length > BigInt(dataDiskInode.size) || length > 0x80000000n) return -1;
+  return dataDiskInode.rpc(DISK_OP_DISCARD, offset, Number(length)).ok ? 0 : -1;
+}
 let opfsSnapBinHandle = null;
 let opfsSnapMetaHandle = null;
 let snapshotMetaTemplate = null;
@@ -535,6 +542,7 @@ const DISK_OP_READ = 1;
 const DISK_OP_WRITE = 2;
 const DISK_OP_FLUSH = 3;
 const DISK_OP_CLOSE = 4;
+const DISK_OP_DISCARD = 5;
 
 class OpfsSparseDiskInode {
   constructor(opPort, ctrl, payload, sizeBytes) {
@@ -2439,6 +2447,7 @@ async function boot(message) {
 
       importObj.tinyarm_host = {
         vmgenid_irq: generationIRQ(message.rngStats, 0),
+        tinyarm_wasm_disk_discard: (fd, offset, length) => discardDiskRange(wasiInstance, dataDiskInode, fd, offset, length),
         tinyarm_wasm_spawn_cpu(cpuIndex, arg, stackTop) {
           if (!mailbox || cpuIndex < 1 || cpuIndex >= smpCount) return -1;
           const slot = cpuIndex * 4;

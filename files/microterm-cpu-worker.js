@@ -217,6 +217,8 @@ self.onmessage = async (event) => {
 
     const tinyarmHost = {
       vmgenid_irq: generationIRQ(msg.rngStats, cpuIndex),
+      // Device I/O runs on the primary worker. Never touch its shared disk RPC here.
+      tinyarm_wasm_disk_discard: () => -1,
       tinyarm_wasm_spawn_cpu: () => -1,
       ...(jitHost ? jitHost.imports() : {}),
     };
