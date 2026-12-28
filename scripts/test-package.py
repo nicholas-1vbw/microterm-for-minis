@@ -23,8 +23,8 @@ def write(name, value):
 
 results = []
 for test in ('provider.mjs', 'port.mjs', 'update.mjs', 'fork-source.mjs', 'host-rng.mjs', 'resume-gate.mjs',
-             'clock.cjs', 'clock-smp.cjs', 'poll-oneoff.cjs'):
-    args = [stage] if test in ('fork-source.mjs', 'host-rng.mjs') else [stage/'provider.js'] if test.endswith('.mjs') else []
+             'clock.cjs', 'clock-smp.cjs', 'poll-oneoff.cjs', 'opfs-discard.cjs'):
+    args = [stage] if test in ('fork-source.mjs', 'host-rng.mjs', 'opfs-discard.cjs') else [stage/'provider.js'] if test.endswith('.mjs') else []
     subprocess.run(['node', root/'tests'/test, *args], cwd=stage, check=True)
     results.append({'test': test, 'result': 'pass'})
 write('test-report.json', {'tests': results, 'device_tested_by_ci': False})
