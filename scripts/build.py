@@ -88,6 +88,7 @@ def emulator(work, dest):
     apply(arm, 'smccc-enhanced.patch')
     apply(arm, 'vmgenid-enhanced.patch')
     apply(arm, 'boot-seeds-enhanced.patch')
+    apply(arm, 'opfs-discard-wasi.patch')
     shutil.copyfile(SOURCE/'boot_seeds.zig', arm/'src/tinyarm/boot_seeds.zig')
     shutil.copyfile(SOURCE/'vmgenid.zig', arm/'src/tinyarm/vmgenid.zig')
     shutil.copyfile(SOURCE/'smccc_trng.zig', arm/'src/tinyarm/smccc_trng.zig')
@@ -107,6 +108,7 @@ def emulator(work, dest):
             apply(tree, 'clock-enhanced.patch')
             apply(tree, 'host-rng-enhanced.patch')
             apply(tree, 'vmgenid-web-enhanced.patch')
+            apply(tree, 'opfs-discard-web.patch')
         else:
             apply(tree, 'tinyarm-enhanced.patch')
         for path in LOCK[name]['files']:
