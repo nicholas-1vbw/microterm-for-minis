@@ -26,7 +26,7 @@ Not included in this distribution: runc, vmtouch, and the optional precompiled c
 
 ## Runtime changes in this revision
 
-The MicroTerm workers share a WASI deadline loop and a guarded monotonic clock; the TinyARM JIT host preserves that clock. TinyARM adds a virtual SMCCC TRNG backed by Web Crypto, a VM Generation ID interrupt and fresh device-tree seeds. See the corresponding patches and `src/*.zig`. The guest kernel, init and boot image are unchanged.
+The MicroTerm workers share a WASI deadline loop and a guarded monotonic clock; the TinyARM JIT host preserves that clock. TinyARM adds a virtual SMCCC TRNG backed by Web Crypto, a VM Generation ID interrupt and fresh device-tree seeds. TinyARM's WASI block backend also forwards DISCARD to the MicroTerm disk worker, which can remove fully discarded OPFS extent files and truncate discarded tails. See the corresponding patches and `src/*.zig`. The guest kernel, init, boot image and data-disk format are unchanged.
 
 ## Changes made to upstream files
 

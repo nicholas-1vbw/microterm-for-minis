@@ -53,6 +53,9 @@ for unit in smccc_trng vmgenid boot_seeds; do zig test "src/$unit.zig" -O safe -
 # After building, use Node 24+ to boot the Linux image in Workers with private temporary files.
 node tests/vm-smoke.cjs dist 1 256
 node tests/vm-smoke.cjs dist 4 384
+node tests/opfs-discard.cjs dist
+node tests/trim-vm.cjs dist 1
+node tests/trim-vm.cjs dist 2
 (cd src/agent && go test ./...)
 ```
 
