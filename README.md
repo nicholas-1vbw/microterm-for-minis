@@ -31,6 +31,8 @@ This targets repeated work, not a guaranteed speedup. Cold starts and some multi
 
 ## Update
 
+**Back up important files first and use a recent Minis build with the `minis.files` bridge.** In a test without that bridge, both 1.0.2 and 1.0.3 could reuse a stale snapshot after an abrupt page termination, losing changes made after resume. This was not observed with the current bridge.
+
 Open one of its computers in **Settings → Computers**, then **Provider File → Check for Updates** (in builds of Minis without that, import the address again). Each computer then fetches the emulator files of the new version by itself at its next start (about 3 MB). Installed packages and files stay. Programs that ran in the computer when it was paused are not brought back that one time. Without a network, or if the new files do not start, the computer goes on with the files it has.
 
 ## What changed from upstream
