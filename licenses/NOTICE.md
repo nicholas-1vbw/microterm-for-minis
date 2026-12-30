@@ -24,6 +24,10 @@ Alpine Linux is not included. At first start the phone downloads the Alpine mini
 
 Not included in this distribution: runc, vmtouch, and the optional precompiled code cache (`jit-lib.*`) that earlier builds used.
 
+## 1.0.3 modifications (2026-12-30)
+
+The s16 patches modify the pinned xlab TinyARM sources under Apache-2.0. `patches/s16.patch` changes the CPU decode cache and Wasm JIT compiler/runtime for heat retention, code revalidation across mappings, a larger slot budget only for the small-region path and optional eight-block regions. `patches/s16-web.patch` selects the small-region compilation policy in the JIT host for WebKit without URLPattern. The modified MicroTerm worker embeds the matching Wasm tag. The upstream projects do not sponsor this adaptation.
+
 ## Changes made to upstream files
 
 The following changes are marked in each file. Each modified JavaScript file starts with a `Modified for the Minis iPhone provider` comment that names the upstream project. `tinyarm.wasm` is binary and cannot carry a comment; this section is its modification notice.

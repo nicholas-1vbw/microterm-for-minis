@@ -1,2 +1,3 @@
 files/** -text
 files.json -text
+patches/*.patch whitespace=-blank-at-eol

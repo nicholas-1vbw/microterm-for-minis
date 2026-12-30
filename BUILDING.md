@@ -23,7 +23,7 @@ python3 scripts/build.py build
 python3 scripts/build.py check
 ```
 
-`build` fetches the exact commits, applies `patches/emulator.patch`, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts (which do not change for provider-level fixes).
+`build` fetches the exact commits, applies `patches/emulator.patch` followed by `patches/s16.patch`, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. The last worker delta is `patches/s16-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts (which do not change for provider-level fixes).
 
 The build verifies JS syntax with Node, verifies the Wasm module with V8, checks the Wasm ABI tag embedded in the worker, checks all sizes and SHA-256 values, and checks decompressed kernel/boot ISO hashes. This is not an iOS runtime test; test a published candidate on a device or simulator before changing the live provider.
 
@@ -43,10 +43,11 @@ To rebuild kernel and boot image from source, use `scripts/build.sh all NEW_OUT_
 node tests/provider.mjs
 node tests/port.mjs
 node tests/update.mjs
+node tests/s16.mjs
 (cd src/agent && go test ./...)
 ```
 
-The JavaScript tests use Node only and cover provider logic, data transport and update rollback. The Go tests run the network-independent unit tests. A few tests requiring Minis or an iPhone bridge are skipped on a normal host. These tests are public-domain logic checks, not a replacement for a real-device test.
+The JavaScript tests use Node only and cover provider logic, data transport and update rollback. The Go tests run the network-independent unit tests. A few tests requiring Minis or an iPhone bridge are skipped on a normal host. These tests are offline logic checks, not a replacement for a real-device test.
 
 For a visual/device test use a separate computer in Minis pointing at the generated provider on a trusted local HTTPS URL or a staging branch; do not change default URLs in the source for testing. Never enable Phone Network blindly: the guest has all capabilities listed in the provider: it can see chat files and use the phone's commands.
 

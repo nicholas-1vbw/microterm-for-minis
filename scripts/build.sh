@@ -66,16 +66,17 @@ take microterm "$MICROTERM_URL" "$MICROTERM_REV" "${MICROTERM_DIR:-}"
 take tinyarm "$TINYARM_URL" "$TINYARM_REV" "${TINYARM_DIR:-}"
 
 echo "==> emulator"
-patch -s -d "$WORK/tinyarm" -p1 < "$HERE/emulator.patch"
+patch -s -d "$WORK/tinyarm" -p1 < "$HERE/../patches/emulator.patch"
+patch -s -d "$WORK/tinyarm" -p1 < "$HERE/../patches/s16.patch"
 (cd "$WORK/tinyarm" &&
   ZIG_LOCAL_CACHE_DIR="$WORK/zig-local" ZIG_GLOBAL_CACHE_DIR="$WORK/zig-global" zig build web -Dwasm-jit=true)
 
 if [ "$WHAT" = all ]; then
   echo "==> the agent and the image it is in"
   mkdir "$WORK/image"
-  (cd "$HERE/agent" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  (cd "$HERE/../src/agent" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$WORK/image/minis-agent" .)
-  cp "$HERE/image/Dockerfile" "$WORK/image/"
+  cp "$HERE/../src/image/Dockerfile" "$WORK/image/"
   docker build -q --platform linux/arm64 -t minis-microterm:latest "$WORK/image"
 
   echo "==> kernel, boot image and empty disk"

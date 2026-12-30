@@ -28,7 +28,7 @@ const DISK_MB = 65536;
 const KEPT = { signal: null }; // the page's, not a command's
 // What the emulator's cores load as their JIT host: the real one, which then says
 // less about this browser than it found. `without`: 4 is tail calls, 64 an iPhone,
-// which gets 2,048 compiled blocks for each core; 256 gets 2,048 for all of them.
+// with 256 selecting a shared slot budget on older runtimes.
 // `late`: in iOS 26.2 a core cannot copy to or fill memory that another thread added
 // after the core was made (WebKit bug 303387; which release has the correction is not
 // said, so 26.3 counts too). There a core is made only when it starts to run: the
@@ -49,7 +49,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'io.github.xwl2256-commits.microterm-for-minis';
   static name = 'MicroTerm for Minis (unofficial)';
-  static version = '1.0.2';
+  static version = '1.0.3';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;

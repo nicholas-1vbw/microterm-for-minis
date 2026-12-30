@@ -99,7 +99,7 @@
    "bytes": 900
   },
   "microterm-worker.js": {
-   "sha256": "c099a4bca4981da6d8899562c080ca1ed0ca7e0ee10b956cca0f3d0e2e802e19",
+   "sha256": "8a13a0b1aee22808d251f2d1b076fa3fd9b4d0f5a1060450f6556c06935ff53a",
    "bytes": 90560
   },
   "opfs-disk-worker.js": {
@@ -123,12 +123,12 @@
    "bytes": 1210666
   },
   "tinyarm-jit.js": {
-   "sha256": "596dd1d94ff680f480daea6158962f700acf273a405aead73333a909196b7cac",
-   "bytes": 17844
+   "sha256": "b3d8a5560c0654ecfb6cfc6728674cf0f2a30bee1897e1b38daff8e043661139",
+   "bytes": 18098
   },
   "tinyarm.wasm": {
-   "sha256": "720bf48260e844f918629c15b4ac5c2324ce00b0846a83668ca2ac39c00ee132",
-   "bytes": 2940350
+   "sha256": "b499056669af8034eb97e08505419b62c237c294e22500b20b72b7800bbc920c",
+   "bytes": 2949827
   }
  }
 }

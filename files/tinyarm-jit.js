@@ -1,4 +1,4 @@
-// Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/TinyARM. See licenses/NOTICE.md.
+// Modified for the Minis iPhone provider (2026-12-30). Derived from xlab/TinyARM. See licenses/NOTICE.md.
 const RECORD_TO = "";
 /* TinyARM Browser / V8 / WebKit Wasm JIT Host
  *
@@ -19,6 +19,7 @@ const RECORD_TO = "";
   const CAP_MOBILE_WEBKIT = 1 << 6;
   const CAP_WEBKIT_DESKTOP = 1 << 7;
   const CAP_SPIDERMONKEY = 1 << 8;
+  const CAP_SMALL_REGIONS = 1 << 9;
 
   // Compile-cost feedback thresholds (microseconds per KiB of Wasm emitted).
   const COST_SLOW_US_PER_KIB = 68;
@@ -244,6 +245,8 @@ const RECORD_TO = "";
       if (!(this.memory.buffer instanceof ArrayBuffer)) {
         bits |= CAP_SHARED_MEM;
       }
+      // WebKit before iOS 26 (which brought URLPattern): large functions compile very slowly.
+      if (isWebKit() && typeof URLPattern === 'undefined') bits |= CAP_SMALL_REGIONS;
       return bits >>> 0;
     }
 
@@ -289,7 +292,7 @@ const RECORD_TO = "";
     }
 
     _costFeedback() {
-      if (this.mobileWebKit) return 2;
+      if (this.mobileWebKit || (this.caps() & CAP_SMALL_REGIONS)) return 2;
       if (this.compiledCount < COST_MIN_COMPILES || this.compileBytes <= 0) return 0;
       const usPerKiB = (this.compileMs * 1000) / (this.compileBytes / 1024);
       this.slowCompiles = usPerKiB >= (this.slowCompiles ? COST_NORMAL_US_PER_KIB : COST_SLOW_US_PER_KIB);

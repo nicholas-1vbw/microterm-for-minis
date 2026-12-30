@@ -1,0 +1,604 @@
+SPDX-License-Identifier: Apache-2.0
+Changes to xlab/TinyARM after emulator.patch: validated region reuse, heat retention, bounded compilation.
+
+--- a/src/tinyarm/aarch64_cpu.zig
++++ b/src/tinyarm/aarch64_cpu.zig
+@@ -2714,10 +2714,10 @@
+                             block.jit_st = wasm_jit.jit_st_compiled;
+                             block.jit_hint = h;
+                         } else {
+-                            block.jit_st = wj.cur_threshold;
++                            block.jit_st = wj.countAfterFlush(block.jit_st);
+                         }
+                     } else {
+-                        block.jit_st = wj.cur_threshold;
++                        block.jit_st = wj.countAfterFlush(block.jit_st);
+                     }
+                 }
+                 const st = block.jit_st;
+@@ -5868,6 +5868,7 @@
+         const prev_paddr = block.paddr;
+         const prev_jit_st = if (comptime wasm_jit.enabled) block.jit_st else {};
+         const prev_jit_gen = if (comptime wasm_jit.enabled) block.jit_gen else {};
++        if (comptime wasm_jit.enabled) if (prev_tag != tlb_invalid_tag) if (self.wasm_jit) |wj| wj.keepHeat(prev_tag, prev_jit_st);
+         block.tag = tlb_invalid_tag;
+         block.len = 0;
+         // Before the code is read, so a TLBI for this page from here on
+@@ -6066,6 +6067,11 @@
+                 } else {
+                     block.jit_gen = wj.block_gen;
+                     block.jit_st = if (wj.isAvailable()) wj.initialJitState(self, pc, insns_dst, len) else wasm_jit.jit_st_never;
++                    // The same code of another process may still be here, from other pages.
++                    const set_base = decodedBlockSetIndex(pc) * decoded_block_cache_ways;
++                    for (self.decoded_cache.blocks[set_base..][0..decoded_block_cache_ways]) |*e| {
++                        if (e != block and e.tag == pc and e.jit_st != wasm_jit.jit_st_never and e.jit_st < block.jit_st) block.jit_st = e.jit_st;
++                    }
+                 }
+             } else {
+                 block.jit_gen = 0;
+--- a/src/tinyarm/wasm_jit/compiler.zig
++++ b/src/tinyarm/wasm_jit/compiler.zig
+@@ -3201,7 +3201,7 @@
+ /// noted: a library region is used only where all of them are the same.
+ fn fetchW(cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64) @TypeOf(cpu.fetchCodeWordNoFault(mem, pc)) {
+     const f = cpu.fetchCodeWordNoFault(mem, pc) orelse return null;
+-    if (cpu.wasm_jit) |wj| if (wj.rec_on) wj.noteRecWord(pc, f.insn);
++    if (cpu.wasm_jit) |wj| if (wj.rec_on or wj.note_on) wj.noteRecWord(pc, f.insn);
+     return f;
+ }
+ 
+@@ -3258,14 +3258,15 @@
+ 
+     var bl_seed_next: usize = 0;
+     var extra_seed_next: usize = 0;
+-    var seed_blk_budget: usize = max_blocks;
++    const block_limit: usize = if ((jit.caps & rt.cap_small_regions) != 0) rt.small_region_blocks else max_blocks;
++    var seed_blk_budget: usize = block_limit;
+ 
+-    while (num_blocks < max_blocks and num_insns < max_region_insns) {
++    while (num_blocks < block_limit and num_insns < max_region_insns) {
+         if (q_head >= q_tail) {
+             if (is_standalone_self_loop) break;
+             // Drain Stage 2 (uncompiled BL callees) after caller's own blocks finish!
+             var pushed = false;
+-            while (bl_seed_next < bl_seed_count and num_blocks + 2 < max_blocks and num_insns + 24 < max_region_insns) {
++            while (bl_seed_next < bl_seed_count and num_blocks + 2 < block_limit and num_insns + 24 < max_region_insns) {
+                 const spc = bl_seeds[bl_seed_next];
+                 bl_seed_next += 1;
+                 if (findBlock(blocks[0..num_blocks], spc) >= 0) continue;
+@@ -3274,13 +3275,13 @@
+                 queue[0] = spc;
+                 q_anchor[0] = spc;
+                 q_stage[0] = 1;
+-                seed_blk_budget = @min(max_blocks, num_blocks + 4);
++                seed_blk_budget = @min(block_limit, num_blocks + 4);
+                 pushed = true;
+                 break;
+             }
+             if (!pushed) {
+                 // Drain Stage 3 (`extra_seeds` from dynamic `noteHot` merging)!
+-                while (extra_seed_next < extra_seeds.len and num_blocks < max_blocks and num_insns + 16 < max_region_insns) {
++                while (extra_seed_next < extra_seeds.len and num_blocks < block_limit and num_insns + 16 < max_region_insns) {
+                     const spc = extra_seeds[extra_seed_next];
+                     extra_seed_next += 1;
+                     if (findBlock(blocks[0..num_blocks], spc) >= 0) continue;
+@@ -3289,7 +3290,7 @@
+                     queue[0] = spc;
+                     q_anchor[0] = spc;
+                     q_stage[0] = 2;
+-                    seed_blk_budget = @min(max_blocks, num_blocks + 8);
++                    seed_blk_budget = @min(block_limit, num_blocks + 8);
+                     pushed = true;
+                     break;
+                 }
+@@ -3523,7 +3524,7 @@
+                 // Always follow 1-instruction tail-jump thunks (e.g. `operator delete` -> `b free`)
+                 // regardless of `max_dist`, re-anchoring BFS at `taken_pc`!
+                 const is_thunk = (idx == 0 and b_len == 1);
+-                if ((is_thunk or absDiff(taken_pc, anchor) <= max_dist) and q_tail < max_blocks and findBlock(blocks[0..num_blocks], taken_pc) < 0 and !inPcQueue(queue[q_head..q_tail], taken_pc)) {
++                if ((is_thunk or absDiff(taken_pc, anchor) <= max_dist) and q_tail < block_limit and findBlock(blocks[0..num_blocks], taken_pc) < 0 and !inPcQueue(queue[q_head..q_tail], taken_pc)) {
+                     queue[q_tail] = taken_pc;
+                     q_anchor[q_tail] = if (is_thunk) taken_pc else anchor;
+                     q_stage[q_tail] = stage;
+@@ -3531,7 +3532,7 @@
+                 }
+             },
+             .branch_cond, .cbz, .cbnz, .tbz, .tbnz => {
+-                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < max_blocks and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
++                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < block_limit and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
+                     queue[q_tail] = cur_pc;
+                     q_anchor[q_tail] = anchor;
+                     q_stage[q_tail] = stage;
+@@ -3548,7 +3549,7 @@
+                     }
+                     break :blk_sl false;
+                 };
+-                if (!skip_compiled_self_loop and absDiff(taken_pc, anchor) <= max_dist and q_tail < max_blocks and findBlock(blocks[0..num_blocks], taken_pc) < 0 and !inPcQueue(queue[q_head..q_tail], taken_pc)) {
++                if (!skip_compiled_self_loop and absDiff(taken_pc, anchor) <= max_dist and q_tail < block_limit and findBlock(blocks[0..num_blocks], taken_pc) < 0 and !inPcQueue(queue[q_head..q_tail], taken_pc)) {
+                     queue[q_tail] = taken_pc;
+                     q_anchor[q_tail] = anchor;
+                     q_stage[q_tail] = stage;
+@@ -3556,7 +3557,7 @@
+                 }
+             },
+             .fallthrough => {
+-                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < max_blocks and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
++                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < block_limit and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
+                     queue[q_tail] = cur_pc;
+                     q_anchor[q_tail] = anchor;
+                     q_stage[q_tail] = stage;
+@@ -3564,7 +3565,7 @@
+                 }
+             },
+             .branch_link => {
+-                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < max_blocks and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
++                if (absDiff(cur_pc, anchor) <= max_dist and q_tail < block_limit and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
+                     queue[q_tail] = cur_pc;
+                     q_anchor[q_tail] = anchor;
+                     q_stage[q_tail] = stage;
+@@ -3602,7 +3603,7 @@
+                 // Guarded AArch64 4-insn PLT stub devirtualization (`adrp x16; ldr x17, [x16, #off];
+                 // add x16, x16, #off; br x17`): peek resolved GOT target at compile time and
+                 // follow it into this region with an exact runtime `l_npc == got_target` guard!
+-                if (idx == 0 and cond == 0 and reg == 17 and b_len == 4 and extra_seeds.len == 0 and q_tail < max_blocks and plt_seed_count < plt_seeds.len) {
++                if (idx == 0 and cond == 0 and reg == 17 and b_len == 4 and extra_seeds.len == 0 and q_tail < block_limit and plt_seed_count < plt_seeds.len) {
+                     if (resolvePltGotTarget(cpu, mem, bpc)) |got_target| {
+                         if (findBlock(blocks[0..num_blocks], got_target) < 0) {
+                             queue[q_tail] = got_target;
+@@ -3615,7 +3616,7 @@
+                     }
+                 }
+                 // For BLR (cond == 1), also include the return site so merged callees RET back inline!
+-                if (cond == 1 and absDiff(cur_pc, anchor) <= max_dist and q_tail < max_blocks and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
++                if (cond == 1 and absDiff(cur_pc, anchor) <= max_dist and q_tail < block_limit and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc)) {
+                     queue[q_tail] = cur_pc;
+                     q_anchor[q_tail] = anchor;
+                     q_stage[q_tail] = stage;
+@@ -3627,7 +3628,7 @@
+                 // one compiled region when `helperStepOne` returns 0 on data-page TLBIs.
+                 const term_w = entries[start_idx + b_len - 1].word;
+                 if ((term_w & 0xfff8_f000) == 0xd508_8000 and absDiff(cur_pc, anchor) <= max_dist and
+-                    q_tail < max_blocks and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc))
++                    q_tail < block_limit and findBlock(blocks[0..num_blocks], cur_pc) < 0 and !inPcQueue(queue[q_head..q_tail], cur_pc))
+                 {
+                     queue[q_tail] = cur_pc;
+                     q_anchor[q_tail] = anchor;
+--- a/src/tinyarm/wasm_jit/runtime.zig
++++ b/src/tinyarm/wasm_jit/runtime.zig
+@@ -31,6 +31,11 @@
+ pub const cap_mobile_webkit: u32 = 1 << 6;
+ pub const cap_webkit_desktop: u32 = 1 << 7;
+ pub const cap_spidermonkey: u32 = 1 << 8;
++/// JavaScriptCore up to iOS 18 gives registers in its best compiler in a way whose
++/// time grows with the square of a function's size (iOS 26 has another one): most of
++/// the page's work there was compiling. Small regions cost a fraction of that.
++pub const cap_small_regions: u32 = 1 << 9;
++pub const small_region_blocks: usize = 8;
+ 
+ // Split 32K read + 32K write SoftTLBs (512 KiB + 512 KiB = 1 MiB total per core,
+ // placed right after the hot header so `off_tlb_r < 256` fits in ARM64 imm12!).
+@@ -569,6 +574,38 @@
+     return (h ^ (h >> 15)) *% 0xc2b2_ae35 >> @intCast(32 - @as(u6, bits));
+ }
+ 
++/// What a region was compiled from, to find it again: a program started again has
++/// the same code at the same place, but often in other physical pages (code that a
++/// JIT in the guest writes always has). The region is then moved to these pages
++/// instead of being compiled again, if every code word that went into it is the same.
++pub const keep_max_runs = 16;
++pub const keep_threshold: u32 = 64;
++pub const keep_buckets = 32768;
++pub const SlotSource = extern struct {
++    hash: [2]u64 = @splat(0),
++    run_delta: [keep_max_runs]i32 = @splat(0), // from the region's entry, in bytes
++    run_len: [keep_max_runs]u16 = @splat(0), // in words
++    entry_delta: [compiler.max_blocks]i32 = @splat(0),
++    entry_pos: [compiler.max_blocks]u8 = @splat(0),
++    run_count: u8 = 0, // 0 = not known
++    entry_count: u8 = 0,
++};
++/// How far blocks were from being compiled when their place in the decode cache was
++/// taken. Most code of a program runs a little in every start of it: without this
++/// each start would count from the beginning, and interpret that code forever.
++pub const heat_size = 65536;
++pub const HeatEntry = extern struct { tag: u32 = 0, left: u32 = 0 };
++const KeepEntry = extern struct { pc: u64 = tlb_invalid_tag, w0: u32 = 0, slot: u16 = 0, mode_bits: u8 = 0, _pad: u8 = 0 };
++
++const WordHash = struct {
++    a: u64 = 0x9e37_79b9_7f4a_7c15,
++    b: u64 = 0xc2b2_ae3d_27d4_eb4f,
++    inline fn add(h: *WordHash, v: u64) void {
++        h.a = std.math.rotl(u64, (h.a ^ v) *% 0xff51_afd7_ed55_8ccd, 31);
++        h.b = std.math.rotl(u64, (h.b +% v) *% 0xc4ce_b9fe_1a85_ec53, 29) ^ h.a;
++    }
++};
++
+ pub const WasmJit = extern struct {
+     // Hot fields placed first in `extern struct` so `@offsetOf(WasmJit, "tlb_r") < 256`
+     // fits in ARM64 imm12 and 2-byte LEB128 (instead of Zig reordering `blocks`/`slots` ahead!).
+@@ -653,6 +690,14 @@
+     lib_waits: [1024]u8 = @splat(0),
+ 
+     rec_on: bool = false,
++    /// Where each slot's region came from, and the entries by which it is found.
++    note_on: bool = false,
++    sources: ?[*]SlotSource = null,
++    kept: ?[*][2]KeepEntry = null,
++    heat: ?[*]HeatEntry = null,
++    kept_moves: u64 = 0,
++    kept_other: u64 = 0,
++    kept_unmapped: u64 = 0,
+     rec_enabled: bool = false,
+     rec_overflow: bool = false,
+     rec_word_count: u32 = 0,
+@@ -727,7 +772,10 @@
+             if (init_jit_slots) {
+                 self.caps = host_api.tinyarm_jit_caps();
+                 if ((self.caps & cap_enabled) != 0) {
+-                    const want_slots: u32 = if ((self.caps & cap_mobile_webkit) != 0)
++                    // Only older WebKit needs more slots for its shorter regions.
++                    const want_slots: u32 = if ((self.caps & cap_small_regions) != 0)
++                        jit_slot_pool_desktop / @max(smp_cpus, 1)
++                    else if ((self.caps & cap_mobile_webkit) != 0)
+                         jit_slot_pool_mobile
+                     else if ((self.caps & cap_webkit_desktop) != 0)
+                         jit_slot_pool_webkit
+@@ -741,6 +789,18 @@
+                         self.slot_count = want_slots;
+                         self.rec_enabled = host_api.tinyarm_jit_rec_enabled() != 0;
+                         self.openLibrary(allocator);
++                        if (allocator.alloc(HeatEntry, heat_size)) |m| {
++                            for (m) |*x| x.* = .{};
++                            self.heat = m.ptr;
++                        } else |_| {}
++                        if (allocator.alloc(SlotSource, want_slots)) |m| {
++                            for (m) |*x| x.* = .{};
++                            if (allocator.alloc([2]KeepEntry, keep_buckets)) |k| {
++                                for (k) |*x| x.* = @splat(.{});
++                                self.sources = m.ptr;
++                                self.kept = k.ptr;
++                            } else |_| allocator.free(m);
++                        } else |_| {}
+                         if ((self.caps & (cap_mobile_webkit | cap_webkit_desktop)) != 0) {
+                             self.is_webkit = true;
+                             if (base_threshold == 0) {
+@@ -834,10 +894,45 @@
+     }
+ 
+     /// `jit_st` of a block seen for the first time: known code is soon entered.
++    inline fn heatEntry(heat: [*]HeatEntry, pc: u64) struct { *HeatEntry, u32 } {
++        const h = (pc >> 2) *% 0x9e37_79b9_7f4a_7c15;
++        return .{ &heat[@intCast(h >> 48)], @as(u32, @truncate(h >> 8)) | 1 };
++    }
++
++    fn isCount(st: u32) bool {
++        return st != jit_st_never and st < jit_st_trigger;
++    }
++
++    /// The block at `pc` leaves the decode cache with `st` to go.
++    pub fn keepHeat(self: *WasmJit, pc: u64, st: u32) void {
++        const heat = self.heat orelse return;
++        if (!isCount(st) or st >= self.cur_threshold - self.cur_threshold / 64) return;
++        const e, const tag = heatEntry(heat, pc);
++        // Of two that share a place the hotter one stays, and cools.
++        if (e.tag != tag and e.tag != 0 and e.left < st) {
++            e.left += (self.cur_threshold - @min(e.left, self.cur_threshold)) / 8 + 1;
++            return;
++        }
++        e.* = .{ .tag = tag, .left = st };
++    }
++
++    pub fn heatLeft(self: *const WasmJit, pc: u64) u32 {
++        const heat = self.heat orelse return self.cur_threshold;
++        const e, const tag = heatEntry(heat, pc);
++        return if (e.tag == tag) @max(@min(e.left, self.cur_threshold), 1) else self.cur_threshold;
++    }
++
++    /// What a block whose state is from before a flush goes on with.
++    pub fn countAfterFlush(self: *const WasmJit, st: u32) u32 {
++        return if (isCount(st)) @min(st, self.cur_threshold) else self.cur_threshold;
++    }
++
+     pub fn initialJitState(self: *const WasmJit, cpu: *const aarch64_cpu.Cpu, pc: u64, words: anytype, n: usize) u32 {
+-        if (self.lib_words == null or n == 0) return self.cur_threshold;
++        if (n == 0) return self.cur_threshold;
++        if (self.findKept(pc, words[0].insn, currentModeBits(cpu)) != null) return keep_threshold;
++        if (self.lib_words == null) return self.heatLeft(pc);
+         const c = self.libChain(pc, words[0].insn);
+-        if (c == 0 or self.libCandidate(c, currentModeBits(cpu), words, n) == 0) return self.cur_threshold;
++        if (c == 0 or self.libCandidate(c, currentModeBits(cpu), words, n) == 0) return self.heatLeft(pc);
+         return lib_threshold;
+     }
+ 
+@@ -983,6 +1078,197 @@
+         }
+     }
+ 
++    inline fn keepBucket(pc: u64, w0: u32, mode_bits: u8) usize {
++        const h = (@as(u32, @truncate(pc >> 2)) ^ @as(u32, @truncate(pc >> 32)) ^ (@as(u32, mode_bits) << 24)) *% 0x9e37_79b1 ^ (w0 *% 0x85eb_ca6b);
++        return @intCast((h *% 0xc2b2_ae35) >> 17);
++    }
++
++    fn findKept(self: *const WasmJit, pc: u64, w0: u32, mode_bits: u8) ?u16 {
++        const kept = self.kept orelse return null;
++        for (&kept[keepBucket(pc, w0, mode_bits)]) |*k| {
++            if (k.pc != pc or k.w0 != w0 or k.mode_bits != mode_bits) continue;
++            const slot = &self.slots[k.slot];
++            const src = &self.sources.?[k.slot];
++            if (!slot.valid or slot.mode_bits != mode_bits or src.run_count == 0) continue;
++            for (src.entry_delta[0..src.entry_count]) |d| {
++                if (slot.entry_pc +% @as(u64, @bitCast(@as(i64, d))) == pc) return k.slot;
++            }
++        }
++        return null;
++    }
++
++    fn dropKept(self: *WasmJit, pc: u64, w0: u32, mode_bits: u8) void {
++        const kept = self.kept orelse return;
++        for (&kept[keepBucket(pc, w0, mode_bits)]) |*k| {
++            if (k.pc == pc and k.w0 == w0 and k.mode_bits == mode_bits) k.pc = tlb_invalid_tag;
++        }
++    }
++
++    fn beginNotes(self: *WasmJit) void {
++        self.note_on = self.kept != null;
++        self.rec_overflow = false;
++        self.rec_word_count = 0;
++    }
++
++    /// Keeps what the region now in this slot was compiled from.
++    fn keepNotes(self: *WasmJit, slot_off: u16, res: *const compiler.CompileResult) void {
++        const kept = self.kept orelse return;
++        const src = &self.sources.?[slot_off];
++        src.run_count = 0;
++        const slot = &self.slots[slot_off];
++        const n = self.rec_word_count;
++        if (self.rec_overflow or n == 0) return;
++        const pcs = self.rec_pcs[0..n];
++        const words = self.rec_words[0..n];
++        // Nearly in order already.
++        for (1..n) |i| {
++            const p = pcs[i];
++            const w = words[i];
++            var j = i;
++            while (j > 0 and pcs[j - 1] > p) : (j -= 1) {
++                pcs[j] = pcs[j - 1];
++                words[j] = words[j - 1];
++            }
++            pcs[j] = p;
++            words[j] = w;
++        }
++        var h: WordHash = .{};
++        var runs: usize = 0;
++        for (pcs, words, 0..) |p, w, i| {
++            if (i == 0 or p != pcs[i - 1] +% 4) {
++                if (runs == keep_max_runs) return;
++                const d: i64 = @bitCast(p -% slot.entry_pc);
++                if (d > std.math.maxInt(i32) or d < std.math.minInt(i32)) return;
++                src.run_delta[runs] = @intCast(d);
++                src.run_len[runs] = 0;
++                runs += 1;
++                h.add(p);
++            }
++            src.run_len[runs - 1] += 1;
++            h.add(w);
++        }
++        src.hash = .{ h.a, h.b };
++        src.entry_count = res.entry_count;
++        for (0..res.entry_count) |i| {
++            const pc = res.entry_pcs[i];
++            const d: i64 = @bitCast(pc -% slot.entry_pc);
++            if (d > std.math.maxInt(i32) or d < std.math.minInt(i32)) return;
++            src.entry_delta[i] = @intCast(d);
++            src.entry_pos[i] = res.entry_pos[i];
++            const w0 = for (pcs, words) |p, w| {
++                if (p == pc) break w;
++            } else continue;
++            const b = &kept[keepBucket(pc, w0, slot.mode_bits)];
++            const way: usize = for (b, 0..) |*k, wi| {
++                if (k.pc == pc and k.w0 == w0 and k.mode_bits == slot.mode_bits) break wi;
++            } else for (b, 0..) |*k, wi| {
++                if (k.pc == tlb_invalid_tag or !self.slots[k.slot].valid) break wi;
++            } else @intCast(self.next_slot_gen & 1);
++            b[way] = .{ .pc = pc, .w0 = w0, .slot = slot_off, .mode_bits = slot.mode_bits };
++        }
++        src.run_count = @intCast(runs);
++    }
++
++    fn sameSource(cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, entry_pc: u64, src: *const SlotSource) enum { same, other, unmapped } {
++        var h: WordHash = .{};
++        for (src.run_delta[0..src.run_count], src.run_len[0..src.run_count]) |d, len| {
++            var pc = entry_pc +% @as(u64, @bitCast(@as(i64, d)));
++            h.add(pc);
++            for (0..len) |_| {
++                const f = cpu.fetchCodeWordNoFault(mem, pc) orelse return .unmapped;
++                h.add(f.insn);
++                pc +%= 4;
++            }
++        }
++        return if (h.a == src.hash[0] and h.b == src.hash[1]) .same else .other;
++    }
++
++    /// The region compiled before for just this code at this place, moved to the
++    /// physical pages the code is in now.
++    fn moveKept(self: *WasmJit, cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64, slot_off: u16, waits: *bool) ?CompiledTarget {
++        const slot = &self.slots[slot_off];
++        const src = &self.sources.?[slot_off];
++        const el = cpu.current_el;
++        const translation_epoch = cpu.translationEpoch(el);
++        const start_epoch = cpu.decoded_epoch;
++        switch (sameSource(cpu, mem, slot.entry_pc, src)) {
++            .same => {},
++            .other => return null,
++            .unmapped => {
++                waits.* = true;
++                return null;
++            },
++        }
++        var paddrs: [compiler.max_code_pages]u64 = @splat(0);
++        for (slot.vpages[0..slot.paddr_count], 0..) |va, i| {
++            paddrs[i] = cpu.codePhysicalPage(mem, va) orelse {
++                waits.* = true;
++                return null;
++            };
++        }
++        var was_new = false;
++        for (slot.vpages[0..slot.paddr_count], paddrs[0..slot.paddr_count]) |va, pa| {
++            cpu.noteCompiledCodePage(el, va);
++            if (cpu.trackDecodedCodePageWasNew(pa)) {
++                self.flushWriteTlbIfCached(pa);
++                was_new = true;
++            }
++        }
++        // Stores to these pages are noticed from here on: look once more.
++        if (was_new) {
++            smpFence();
++            if (sameSource(cpu, mem, slot.entry_pc, src) != .same) return null;
++        }
++        if (!compilePagesStillFresh(cpu, paddrs[0..slot.paddr_count], start_epoch)) return null;
++        self.detachSlot(cpu, slot_off);
++        self.next_slot_gen +%= 1;
++        if (self.next_slot_gen == 0) self.next_slot_gen = 1;
++        slot.slot_gen = self.next_slot_gen;
++        slot.marked_xfer_gen = 0;
++        slot.paddrs = paddrs;
++        slot.cache_epoch = translation_epoch;
++        slot.decoded_epoch = start_epoch;
++        slot.code_gen = self.code_gen;
++        slot.ref = 1;
++        if (!self.keepsMapping(cpu, mem, slot)) return null;
++        self.markSlotPages(slot);
++        var res: compiler.CompileResult = undefined;
++        var n: usize = 0;
++        // The block asked for comes first: it must be registered.
++        for (0..2) |pass| {
++            for (src.entry_delta[0..src.entry_count], src.entry_pos[0..src.entry_count]) |d, pos| {
++                const p = slot.entry_pc +% @as(u64, @bitCast(@as(i64, d)));
++                if ((p == pc) != (pass == 0)) continue;
++                res.entry_pcs[n] = p;
++                res.entry_pos[n] = pos;
++                n += 1;
++            }
++        }
++        res.entry_count = @intCast(n);
++        const pos = self.registerSlotMembers(cpu, slot_off, slot.mode_bits, slot.table_idx, &res);
++        self.kept_moves += 1;
++        return .{ .table_idx = slot.table_idx, .slot_offset = slot_off, .entry_pos = pos };
++    }
++
++    /// Takes the slot's blocks out of the directory. The region stays, for `moveKept`.
++    fn detachSlot(self: *WasmJit, cpu: *aarch64_cpu.Cpu, slot_off: u16) void {
++        const slot = &self.slots[slot_off];
++        for (0..slot.member_count) |m| {
++            const mset = slot.member_sets[m];
++            const mway = slot.member_ways[m];
++            const b = &self.blocks[mset][mway];
++            if (b.valid and b.slot_offset == slot_off) {
++                const old_pc = b.pc;
++                b.valid = false;
++                b.pc = tlb_invalid_tag;
++                self.clearBlockFp(mset, mway);
++                self.evictXferPc(old_pc);
++                cpu.setDecodedBlockJitState(old_pc, slotPhysicalPage(slot, old_pc), keep_threshold, self.block_gen);
++            }
++        }
++        slot.member_count = 0;
++    }
++
+     pub fn noteRecWord(self: *WasmJit, pc: u64, w: u32) void {
+         const n = self.rec_word_count;
+         var i = n;
+@@ -1707,6 +1993,11 @@
+             // Another page of the region is mapped differently here: the slot
+             // still belongs to the address space it was compiled in.
+             if (revalidation == .other_mapping) continue;
++            // Its pages were written to since. The code may well be the same again.
++            if (self.kept != null and b.slot_offset < self.slot_count and self.sources.?[b.slot_offset].run_count != 0) {
++                self.detachSlot(cpu, b.slot_offset);
++                continue;
++            }
+             // Stale slot: free slot and all of its member entries at once.
+             self.freeSlot(cpu, b.slot_offset);
+         }
+@@ -1735,6 +2026,24 @@
+             return null;
+         };
+         const entry_paddr: u64 = entry_fw.paddr_base | (pc & 0xfff);
++        if (self.findKept(pc, entry_fw.insn, mode_bits)) |kept_slot| {
++            var waits = false;
++            if (self.moveKept(cpu, mem, pc, kept_slot, &waits)) |t| return t;
++            const w = &self.lib_waits[@intCast((pc >> 2) & 1023)];
++            if (waits and w.* < 32) {
++                // Not all of its pages are there yet: look again soon, some times.
++                w.* += 1;
++                self.kept_unmapped += 1;
++                cpu.setDecodedBlockJitState(pc, pa_page, 1024, self.block_gen);
++                return null;
++            }
++            w.* = 0;
++            // Other code: it has to show that it is worth a region of its own.
++            self.kept_other += 1;
++            self.dropKept(pc, entry_fw.insn, mode_bits);
++            cpu.setDecodedBlockJitState(pc, pa_page, self.cur_threshold, self.block_gen);
++            return null;
++        }
+         if (self.lib_words != null) {
+             var waits = false;
+             if (self.installFromLibrary(cpu, mem, pc, &waits)) |t| return t;
+@@ -1756,7 +2065,10 @@
+         const init_extra_seed_count = loadSharedNoteHotSeeds(cpu, mem, entry_paddr, pc, init_max_seeds, &init_extra_seeds);
+         if (self.rec_enabled) self.recordRegion(cpu, mem, pc, true, init_inline_slow, null, init_extra_seeds[0..init_extra_seed_count]);
+         const t_zig0 = if (self.profile_enabled) nowNs() else 0;
+-        const compile_res = compiler.compileRegion(self, cpu, mem, pc, el, sa_enabled, uci_enabled, uct_enabled, fpcr_rn, fpcr_fz, true, init_inline_slow, &.{}, &.{}, &.{}, init_extra_seeds[0..init_extra_seed_count]) orelse {
++        self.beginNotes();
++        const compiled = compiler.compileRegion(self, cpu, mem, pc, el, sa_enabled, uci_enabled, uct_enabled, fpcr_rn, fpcr_fz, true, init_inline_slow, &.{}, &.{}, &.{}, init_extra_seeds[0..init_extra_seed_count]);
++        self.note_on = false;
++        const compile_res = compiled orelse {
+             if (self.profile_enabled) self.stats.t_compile_zig_ns += nowNs() -| t_zig0;
+             self.stats.compiles_fail += 1;
+             cpu.setDecodedBlockJitState(pc, pa_page, jit_st_never, self.block_gen);
+@@ -1901,6 +2213,7 @@
+         }
+         self.markSlotPages(slot);
+ 
++        self.keepNotes(slot_off, &compile_res);
+         // Register ALL enterable member PCs of this region against `slot_off`!
+         const primary_pos = self.registerSlotMembers(cpu, slot_off, mode_bits, table_idx, &compile_res);
+ 
+@@ -2078,7 +2391,8 @@
+ 
+         const translation_epoch = cpu.translationEpoch(el);
+         if (self.rec_enabled) self.recordRegion(cpu, mem, pc, allow_coalesce, inline_slow_mem, slot, slot.extra_seeds[0..slot.extra_seed_count]);
+-        const compile_res = compiler.compileRegion(
++        self.beginNotes();
++        const compiled = compiler.compileRegion(
+             self,
+             cpu,
+             mem,
+@@ -2095,7 +2409,9 @@
+             slot.straddle_pcs[0..slot.straddle_pc_count],
+             slot.tlb_fill_pcs[0..slot.tlb_fill_pc_count],
+             slot.extra_seeds[0..slot.extra_seed_count],
+-        ) orelse {
++        );
++        self.note_on = false;
++        const compile_res = compiled orelse {
+             slot.no_coalesce = !allow_coalesce;
+             slot.inline_slow_mem = inline_slow_mem;
+             return;
+@@ -2180,6 +2496,7 @@
+             return;
+         }
+         self.markSlotPages(slot);
++        self.keepNotes(slot_off, &compile_res);
+ 
+         _ = self.registerSlotMembers(cpu, slot_off, mode_bits, slot.table_idx, &compile_res);
+         self.stats.compiles_ok += 1;
+@@ -2720,6 +3037,7 @@
+ 
+     pub fn printStats(self: *const WasmJit, cpu: *const aarch64_cpu.Cpu, writer: *std.Io.Writer) !void {
+         if (self.lib_words != null) try writer.print("tinyarm-wasm-lib[cpu{d}]: installs={d} bans={d} rejects={d} unmapped={d}\n", .{ cpu.cpu_index, self.lib_installs, self.lib_bans, self.lib_rejects, self.lib_unmapped });
++        try writer.print("tinyarm-wasm-keep[cpu{d}]: moves={d} other={d} unmapped={d} slots={d}\n", .{ cpu.cpu_index, self.kept_moves, self.kept_other, self.kept_unmapped, self.slot_count });
+         const cpu_index = cpu.cpu_index;
+         const total = self.stats.jit_insns + self.stats.interp_insns;
+         const pct = if (total > 0) 100.0 * @as(f64, @floatFromInt(self.stats.jit_insns)) / @as(f64, @floatFromInt(total)) else 0.0;

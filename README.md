@@ -15,6 +15,12 @@ Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMin
 
 Use Wi-Fi for setup. The first start fetches about 14 MB from this repo, then the Alpine minirootfs and packages from [Alpine Linux](https://alpinelinux.org/) or your configured mirror. Only use sources you trust: a checksum in a downloaded manifest detects corruption, not a malicious publisher.
 
+## 1.0.3 — JIT reuse for repeated commands
+
+The s16 engine keeps hot-code counters across decode-cache evictions and can reuse compiled regions when the same code returns at the same guest address on different physical pages. WebKit without `URLPattern` uses smaller compilation units to limit compilation pauses. The engine budgets up to 16,384 compiled slots across cores only on this older WebKit path. Other hosts keep the 1.0.2 slot limits.
+
+This targets repeated work, not a guaranteed speedup. Cold starts and some multicore workloads can take longer. The four-core default, guest address randomization, permissions, Alpine system and persistent disk format are unchanged. No precompiled guest code library is bundled. Finish running jobs before updating: existing in-memory snapshots will not resume on the new engine.
+
 ## Requirements
 
 - **iOS 18.2 or later.** Older systems lack a WebAssembly feature the emulator is made of; the provider says so before it downloads anything.

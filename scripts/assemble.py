@@ -614,6 +614,9 @@ def main() -> None:
         sys.exit(f"{files} is there already: move it away first")
     files.mkdir(parents=True)
     add_workers(microterm / "webapp/public/tinyarm", tinyarm / "zig-out/web", files)
+    import subprocess
+    delta = Path(__file__).resolve().parents[1] / "patches/s16-web.patch"
+    subprocess.run(["patch", "-s", "-p2", "-i", str(delta)], cwd=files, check=True)
     manifest = add_image(Path(sys.argv[4]), files) if len(sys.argv) == 5 else None
     listing = {}
     for f in sorted(p for p in files.rglob("*") if p.is_file()):

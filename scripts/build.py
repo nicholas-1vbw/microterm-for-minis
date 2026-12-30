@@ -84,6 +84,7 @@ def emulator(work, dest):
     arm = upstream('tinyarm', work/'tinyarm')
     web = upstream('microterm', work/'microterm')
     apply(arm, 'emulator.patch')
+    apply(arm, 's16.patch')
     if os.environ.get('DIRECT_ZIG') == '1':
         run('sh', ROOT/'scripts/zig-direct.sh', cwd=arm)
     else:
@@ -93,6 +94,8 @@ def emulator(work, dest):
     shutil.copyfile(wasm, dest/'tinyarm.wasm')
     for name, tree in [('tinyarm', arm), ('microterm', web)]:
         apply(tree, name+'-web.patch')
+        if name == 'tinyarm':
+            apply(tree, 's16-web.patch')
         for path in LOCK[name]['files']:
             data = (tree/LOCK[name]['web']/path).read_bytes()
             if path == 'microterm-worker.js':
