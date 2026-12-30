@@ -31,7 +31,7 @@ python3 scripts/build.py build
 python3 scripts/build.py check
 ```
 
-`build` fetches the exact commits, applies `patches/emulator.patch` followed by `patches/s16.patch`, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. The last worker delta is `patches/s16-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts (which do not change for provider-level fixes).
+`build` fetches the exact commits, applies `patches/emulator.patch` followed by `patches/s16.patch`, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. Enhanced applies its firmware and discard patches after s16 and before compilation. For the TinyARM worker it applies `patches/s16-web.patch` before `patches/tinyarm-enhanced.patch`, preserving the Enhanced clock. The MicroTerm worker receives the poll, clock, entropy, resume and disk patches. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts (which do not change for provider-level fixes).
 
 The build verifies JS syntax with Node, verifies the Wasm module with V8, checks the Wasm ABI tag embedded in the worker, checks all sizes and SHA-256 values, and checks decompressed kernel/boot ISO hashes. This is not an iOS runtime test; test a published candidate on a device or simulator before changing the live provider.
 
