@@ -1,6 +1,6 @@
 // Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
 if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
-self.WASM_TAG = 'b499056669af8034';
+self.WASM_TAG = '1ac8f99f6ead7074';
 /* global WASI, ConsoleStdout, Directory, File, Fd, PreopenDirectory, wasi, TinyArmJitHost */
 /* Microterm TinyARM Wasm + SMP + JIT + Chunked R2/OPFS + Workspace + WSNet Worker */
 

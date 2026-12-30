@@ -229,7 +229,7 @@ async function run({ id, request }) {
     if (type === DATA) post({ o: b64(p) }, p.length);
     else if (type === ERR) post({ e: b64(p) }, p.length);
     else if (type === EOF) exit = JSON.parse(dec.decode(p)).exit;
-    else if (type === CLOSE) { jobs.delete(id); post(exit === null ? { failed: dec.decode(p) || 'the machine stopped' } : { x: exit }); }
+    else if (type === CLOSE) { jobs.delete(id); if (!jobs.size) rest(); post(exit === null ? { failed: dec.decode(p) || 'the machine stopped' } : { x: exit }); }
   });
   const post = poster(id, s);
   jobs.set(id, s);
@@ -351,6 +351,39 @@ function quietly(command) {
   });
 }
 
+// What a command of our own writes.
+function ask(command) {
+  return new Promise(ok => {
+    let out = '';
+    const no = nextId; nextId += 2;
+    const s = stream(no, (type, p) => {
+      if (type === DATA) out += dec.decode(p);
+      if (type === DATA || type === ERR) ack(s.id, p.length);
+      else if (type === CLOSE) ok(out);
+    });
+    frame(OPEN, no, enc.encode(JSON.stringify({ k: 'exec', time: Date.now(), plain: true, chat: 'setup', env: {}, command })));
+  });
+}
+
+// Memory the machine has used once stays the page's, also when the machine has long
+// freed it: this memory cannot shrink. So the machine lends all above 512 MB to us (a
+// balloon) and does not fill it with copies of files. It takes back what its programs need.
+let machineMB = 0;
+const lend = mb => feed('B|' + Math.max(Math.round(mb), 0) * 256);
+// MB the machine has free now, or could have, with what it has lent already.
+const spare = async () => +await ask(`awk '/^MemAvailable|^Balloon/{n+=$2} END{print int(n/1024)}' /proc/meminfo`);
+// When the last command is over for a while: what a big program took back is lent
+// again, but never what a program in the background still needs.
+let resting, leaving = false;
+function rest() {
+  clearTimeout(resting);
+  resting = setTimeout(async () => {
+    if (jobs.size || stopped || saved || machineMB <= 512) return;
+    const mb = await spare();
+    if (!jobs.size && !saved && !leaving) lend(Math.min(machineMB - 512, mb - 192));
+  }, 10000);
+}
+
 // A file the emulator is made of, from the first place that gives it: one that has
 // nothing more to say for a while is left. The app keeps the file, and gives that to
 // whoever asks for it from now on.
@@ -442,10 +475,12 @@ async function boot({ manifest, cores, memoryMB, diskMB, repositories, noSystem,
   localStorage.removeItem('starting');
   const t2 = performance.now();
   let system;
+  machineMB = memoryMB;
+  lend(memoryMB - 512);
   if (h.system === false) system = { bytes: await Promise.race([installSystem(repositories, noSystem), dead]), ms: Math.round(performance.now() - t2) };
   // Programs that ask for much more memory than they use (cargo: 512 MB at its
   // start) would be refused on a small machine.
-  await Promise.race([quietly('echo 1 > /proc/sys/vm/overcommit_memory'), dead, sleep(5000)]);
+  await Promise.race([quietly('echo 1 > /proc/sys/vm/overcommit_memory; echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms'), dead, sleep(5000)]);
   return { version: h.version, system, resumed: how.resumedFromSnapshot, prepare: Math.round(t1 - t0), boot: Math.round(t2 - t1), diskMB: Math.round(ready.sizeBytes / 1048576), safeMode: h.safeMode, notes };
 }
 let booting = null;
@@ -456,8 +491,17 @@ const start = arg => booting = booting || boot(arg);
 minis.onsuspend = async () => {
   if (!booting || jobs.size || stopped) return;
   await booting;
+  leaving = true;
   const asked = performance.now(), no = nextId; nextId += 2;
   const synced = await Promise.race([new Promise(ok => { stream(no, t => { if (t === CLOSE) ok(true); }); frame(OPEN, no, enc.encode('{"k":"sync"}')); }), sleep(3000)]);
+  // All it can spare is lent while it is saved: that is neither read nor written, and
+  // does not come back with it. Reading it all would take the page up to its limit.
+  // (Emulator files from before 1.0.4 have no balloon: nothing is lent then.)
+  const left = await Promise.race([ask(`echo 3 > /proc/sys/vm/drop_caches; [ -d /sys/bus/virtio/drivers/virtio_balloon ] && awk '/^MemFree|^Balloon/{n+=$2} END{print int(n/1024)}' /proc/meminfo`), sleep(2000)]);
+  if (+left > 64) {
+    lend(+left - 64);
+    await Promise.race([quietly(`i=0; while [ $i -lt 60 ] && [ $(awk '/^Balloon/{print $2}' /proc/meminfo) -lt ${(+left - 72) * 1024} ]; do sleep 0.05; i=$((i+1)); done`), sleep(Math.max(5000 - (performance.now() - asked), 0))]);
+  }
   const t = performance.now(), done = new Promise(ok => { saved = ok; });
   feed('S|0|/snap/snapshot.bin');
   // The app waits for 10 s in all. A machine of 0.5 GB took 3 s on an iPhone XS Max, one

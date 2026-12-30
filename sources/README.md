@@ -1,6 +1,6 @@
 # Corresponding source for GPL and LGPL components
 
-The kernel, BusyBox and e2fsprogs in `files/` are free software. The complete corresponding source for the exact versions in this distribution is attached to the [`v1.0.0` release](https://github.com/xwl2256-commits/microterm-for-minis/releases/tag/v1.0.0) of this repository, and is available from the original sites listed below. This offer is valid for at least three years from the release date.
+The [1.0.4 release](https://github.com/xwl2256-commits/microterm-for-minis/releases/tag/v1.0.4) includes the Linux 7.4 source archive and the matching kernel build inputs. Apply the [driver patch](patches/) to that upstream release, not to an already modified kernel. The other boot programs are unchanged; their sources remain in [v1.0.0](https://github.com/xwl2256-commits/microterm-for-minis/releases/tag/v1.0.0). Each component retains its original license.
 
 | Program | Where it is in `files/` | Source archive (release asset and upstream) | SHA-256 |
 |---|---|---|---|
@@ -15,9 +15,11 @@ All full hashes are in `SHA256SUMS` in this folder.
 ## How they were built
 
 - `Dockerfile`: the multi-stage build recipe (from TinyARM's `layers-converter`). The `busybox`, `e2fsprogs`, `tini` and `linux` stages build the programs above for arm64 with static linking.
-- `linux_arm64_config`: the kernel configuration, with `CONFIG_FUSE_FS=y`. The build sets the local version to `-minis.1`.
+- `linux_arm64_config`: the kernel configuration, with `CONFIG_FUSE_FS=y` and, since 1.0.4, `CONFIG_VIRTIO_BALLOON=y`, `CONFIG_LRU_GEN=y` and `CONFIG_LRU_GEN_ENABLED=y`. The build sets the local version to `-minis.2` (`-minis.1` up to 1.0.3).
+- `patches/`: the patches applied to Linux, licensed under GPL-2.0-only like Linux itself.
+- `../scripts/kernel.sh`: builds the kernel from these files. `linux_arm64_config.final` is the resolved `.config` used by the published build, for comparison.
 - BusyBox is built from the unmodified release, with the four configuration edits shown in the `Dockerfile`.
-- Linux is built from the unmodified release. No patches are applied.
+- Linux is built from the 7.4 release with one patch, `patches/0001-virtio_balloon-give-back-64-MB-on-OOM.patch`: the balloon gives 64 MB back at a time when a program would be ended for want of memory, not 1 MB. Up to 1.0.3 it was built unmodified.
 - The `ubuntu:26.04` base image supplied glibc 2.43-2ubuntu2.9 and the cross toolchain.
 
 ## Rebuilding or relinking

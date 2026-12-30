@@ -1,3 +1,6 @@
 files/** -text
 files.json -text
 patches/*.patch whitespace=-blank-at-eol
+
+# Unified diff context uses a leading space.
+sources/patches/*.patch whitespace=-blank-at-eol,-space-before-tab

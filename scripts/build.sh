@@ -8,6 +8,8 @@
 #   ./build.sh all OUT        also the agent, the kernel, the boot image, the empty
 #                             disk and files.json: all that provider.js downloads
 #
+# Only the kernel: kernel.sh.
+#
 # OUT is a new folder. What goes to the phone is in OUT/files (and OUT/files.json);
 # OUT/work has everything between, the caches of Zig included, and can be deleted.
 #
@@ -59,7 +61,7 @@ take() {
   fi
   git -C "$from" cat-file -e "$3^{commit}" 2>/dev/null || fail "$from does not have revision $3"
   mkdir "$WORK/$1"
-  git -C "$from" archive "$3" | tar -x -C "$WORK/$1"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$from" archive "$3" | tar -x -C "$WORK/$1"
 }
 echo "==> sources"
 take microterm "$MICROTERM_URL" "$MICROTERM_REV" "${MICROTERM_DIR:-}"
@@ -68,6 +70,7 @@ take tinyarm "$TINYARM_URL" "$TINYARM_REV" "${TINYARM_DIR:-}"
 echo "==> emulator"
 patch -s -d "$WORK/tinyarm" -p1 < "$HERE/../patches/emulator.patch"
 patch -s -d "$WORK/tinyarm" -p1 < "$HERE/../patches/s16.patch"
+patch -s -d "$WORK/tinyarm" -p1 < "$HERE/../patches/balloon.patch"
 (cd "$WORK/tinyarm" &&
   ZIG_LOCAL_CACHE_DIR="$WORK/zig-local" ZIG_GLOBAL_CACHE_DIR="$WORK/zig-global" zig build web -Dwasm-jit=true)
 
@@ -80,6 +83,10 @@ if [ "$WHAT" = all ]; then
   docker build -q --platform linux/arm64 -t minis-microterm:latest "$WORK/image"
 
   echo "==> kernel, boot image and empty disk"
+  # The kernel: FUSE for the phone's folders over WebDAV, a memory balloon and the page
+  # cache in generations, with the change in sources/patches (GPL-2.0).
+  cp "$HERE/../sources/linux_arm64_config" "$WORK/tinyarm/layers-converter/assets/config/tinyarm/linux_arm64_config"
+  cp "$HERE"/../sources/patches/*.patch "$WORK/tinyarm/layers-converter/assets/patches/linux/"
   python3 - "$WORK" <<'EDITS'
 import sys
 from pathlib import Path
@@ -90,8 +97,6 @@ def edit(name, old, new):
     assert text.count(old) == 1, (name, old)
     path.write_text(text.replace(old, new))
 
-# FUSE, for the phone's folders over WebDAV.
-edit("tinyarm/layers-converter/assets/config/tinyarm/linux_arm64_config", "# CONFIG_FUSE_FS is not set", "CONFIG_FUSE_FS=y")
 # A new disk has no shell yet: what must start is the agent.
 edit("microterm/scripts/init-overlay/datadisk.go",
      'exec.Command("/bin/sh", "-c", "test -x /sbin/init && test -x /usr/local/bin/microterm-ctl")',
@@ -105,7 +110,7 @@ EDITS
   mv "$WORK/disk/template.gz" "$WORK/template.gz"
   mkdir "$WORK/tmp"
   TINYARM_DIR="$WORK/tinyarm" TMPDIR="$WORK/tmp" PACK_NO_RUNC=1 VM_MEMORY_SIZE_MB=1024 VM_CONSOLES=2 VM_PORTS=4 \
-    BROTLI_LEVEL=0 LINUX_LOCALVERSION=-minis.1 LABEL="Minis machine" \
+    VM_CONFIG_EXTRA="    balloon: true," BROTLI_LEVEL=0 LINUX_LOCALVERSION=-minis.2 LABEL="Minis machine" \
     "$WORK/microterm/scripts/bake-pack.sh" --image minis-microterm:latest --name minis-machine "$WORK/pack"
 fi
 

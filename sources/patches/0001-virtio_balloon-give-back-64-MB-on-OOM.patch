@@ -1,0 +1,44 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+virtio_balloon: give 64 MB back when a program would be ended
+
+Change to Linux 7.4, drivers/virtio/virtio_balloon.c, made on 2026-12-30 for
+MicroTerm for Minis (unofficial). It is a derived work of Linux and has the license of
+Linux, GPL-2.0-only, not the Apache-2.0 of this repository.
+Not part of Linux and not endorsed by its authors.
+
+The balloon gives 64 MB back at a time when a program would be ended for want of
+memory, not 1 MB: a program that needs hundreds waits for a full search for free
+memory before each of them.
+
+---
+--- a/drivers/virtio/virtio_balloon.c
++++ b/drivers/virtio/virtio_balloon.c
+@@ -28,7 +28,7 @@
+ #define VIRTIO_BALLOON_PAGES_PER_PAGE (unsigned int)(PAGE_SIZE >> VIRTIO_BALLOON_PFN_SHIFT)
+ #define VIRTIO_BALLOON_ARRAY_PFNS_MAX 256
+ /* Maximum number of (4k) pages to deflate on OOM notifications. */
+-#define VIRTIO_BALLOON_OOM_NR_PAGES 256
++#define VIRTIO_BALLOON_OOM_NR_PAGES 16384
+ #define VIRTIO_BALLOON_OOM_NOTIFY_PRIORITY 80
+ 
+ #define VIRTIO_BALLOON_FREE_PAGE_ALLOC_FLAG (__GFP_NORETRY | __GFP_NOWARN | \
+@@ -940,8 +940,16 @@
+ 						 struct virtio_balloon, oom_nb);
+ 	unsigned long *freed = parm;
+ 
+-	*freed += leak_balloon(vb, VIRTIO_BALLOON_OOM_NR_PAGES) /
+-		  VIRTIO_BALLOON_PAGES_PER_PAGE;
++	unsigned int left = VIRTIO_BALLOON_OOM_NR_PAGES, got;
++
++	/*
++	 * leak_balloon() gives one array of pages at most. A program that needs
++	 * hundreds of MB would wait for a full reclaim before each of them.
++	 */
++	while (left && (got = leak_balloon(vb, left))) {
++		*freed += got / VIRTIO_BALLOON_PAGES_PER_PAGE;
++		left -= min(left, got);
++	}
+ 	update_balloon_size(vb);
+ 
+ 	return NOTIFY_OK;

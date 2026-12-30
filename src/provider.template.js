@@ -49,7 +49,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'io.github.xwl2256-commits.microterm-for-minis';
   static name = 'MicroTerm for Minis (unofficial)';
-  static version = '1.0.3';
+  static version = '1.0.4';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;

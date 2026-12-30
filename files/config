@@ -7,4 +7,5 @@
     drive0: { file: "rootfs.bin" },
     consoles: 2,
     ports: 4,
+    balloon: true,
 }

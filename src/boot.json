@@ -16,15 +16,15 @@
   "compressionLevel": 0,
   "config": {
     "file": "config",
-    "bytes": 261,
-    "sha256": "5475aef9e88bddcf636714a975f5bf0f858ee86badab98f784e92d229869ff5f"
+    "bytes": 280,
+    "sha256": "5d73493071d0cfca58ee33c43cb7484fc60a85a12d03769d731e3314de3f36fe"
   },
   "kernel": {
     "file": "bzImage.gz",
-    "uncompressedBytes": 11733504,
-    "compressedBytes": 5206542,
-    "sha256": "70401334bafb59acdcaa30fff1880ac730d4172d83de2bb93434138d1a9766cc",
-    "wireSha256": "70401334bafb59acdcaa30fff1880ac730d4172d83de2bb93434138d1a9766cc"
+    "uncompressedBytes": 11801088,
+    "compressedBytes": 5234520,
+    "sha256": "ad228dfd01f9e8da8bc41c0ce9f67781117c28c96fc6aaf29478df7018d4b7d1",
+    "wireSha256": "ad228dfd01f9e8da8bc41c0ce9f67781117c28c96fc6aaf29478df7018d4b7d1"
   },
   "rootfs": {
     "totalBytes": 13320192,

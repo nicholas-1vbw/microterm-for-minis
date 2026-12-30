@@ -23,7 +23,7 @@ python3 scripts/build.py build
 python3 scripts/build.py check
 ```
 
-`build` fetches the exact commits, applies `patches/emulator.patch` followed by `patches/s16.patch`, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. The last worker delta is `patches/s16-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts (which do not change for provider-level fixes).
+`build` fetches the exact commits, applies `patches/emulator.patch`, `patches/s16.patch` and `patches/balloon.patch` in this order, compiles TinyARM with the same options as `zig build web -Dwasm-jit=true`, then applies `tinyarm-web.patch` and `microterm-web.patch` to their original worker sources. The last worker delta is `patches/s16-web.patch`. It also incorporates `page.html` and provider template, verifies all files and emits `dist/provider.js`, `dist/files.json` and `dist/files/`. It reuses the existing boot artifacts, the kernel among them (they do not change for provider-level fixes).
 
 The build verifies JS syntax with Node, verifies the Wasm module with V8, checks the Wasm ABI tag embedded in the worker, checks all sizes and SHA-256 values, and checks decompressed kernel/boot ISO hashes. This is not an iOS runtime test; test a published candidate on a device or simulator before changing the live provider.
 
@@ -32,6 +32,8 @@ Build the agent separately:
 ```sh
 python3 scripts/build.py agent
 ```
+
+To rebuild only the kernel, from the kernel.org release with `sources/patches/` and `sources/linux_arm64_config`, use `scripts/kernel.sh NEW_OUT_DIR` (Docker with buildx, Bash and Python 3). The kernel of 1.0.4 was made this way; the boot image pieces and the disk template are those of 1.0.3, byte for byte.
 
 To rebuild kernel and boot image from source, use `scripts/build.sh all NEW_OUT_DIR`. This invokes the original image pipeline; requirements include Docker, buildx, Go, `patch`, Zig 0.17.0. No object files or boot artifacts are binary-reproducible across tools because timestamps are embedded; compare contents and behavior instead. The `build.py full` helper is experimental and requires a running Docker daemon.
 
@@ -44,6 +46,8 @@ node tests/provider.mjs
 node tests/port.mjs
 node tests/update.mjs
 node tests/s16.mjs
+node tests/balloon.mjs
+node tests/idle.mjs
 (cd src/agent && go test ./...)
 ```
 
@@ -61,8 +65,12 @@ For a visual/device test use a separate computer in Minis pointing at the genera
 | `src/agent/*_test.go` | Unit tests that run without a phone |
 | `src/image/Dockerfile` | Minimal guest rootfs holding the agent and basic directories |
 | `patches/emulator.patch` | TinyARM changes (emulation, JIT, disk, 9P, snapshot, scheduling) |
+| `patches/s16.patch`, `patches/s16-web.patch` | Reuse of compiled regions (1.0.3) |
+| `patches/balloon.patch` | Memory balloon in TinyARM (1.0.4), applied after `s16.patch` |
+| `sources/patches/` | Patch to Linux (GPL-2.0) |
 | `patches/tinyarm-web.patch`, `patches/microterm-web.patch` | Worker JS adaptations on their pinned sources |
-| `scripts/assemble.py` | Copies/transforms the worker files and builds a manifest; invoked itself by `build.py`/`build.sh` |
+| `scripts/assemble.py` | Copies/transforms the worker files and builds a manifest; used by `build.sh`; `build.py` applies equivalent worker patches |
+| `scripts/kernel.sh` | The kernel alone, from source |
 | `scripts/build.sh` | Full image + agent build; follows upstream tool flow |
 | `scripts/build.py` | Reproducible provider+emulator builder and verifier |
 | `tests/` | Node.js tests for provider logic, port compatibility and safe update |

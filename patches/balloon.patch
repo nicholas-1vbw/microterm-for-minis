@@ -1,0 +1,449 @@
+SPDX-License-Identifier: Apache-2.0
+
+A memory balloon for TinyARM (https://trylle.com/xlab/tinyarm, Apache-2.0) at revision
+3a686c7bf24facc2fe572c71d1acc54e770bb209, for MicroTerm for Minis (unofficial) 1.0.4.
+Not part of TinyARM and not endorsed by its authors. After emulator.patch and s16.patch:
+
+    patch -p1 < balloon.patch
+
+The machine lends memory to the page that runs it (virtio device 5). A saved machine
+leaves lent pages out: they are neither read nor written. Snapshot format 5.
+
+--- a/src/tinyarm/boot.zig
++++ b/src/tinyarm/boot.zig
+@@ -32,6 +32,8 @@
+     drive_count: u8 = 0,
+     fs_count: u8 = 3,
+     eth_count: u8 = 0,
++    /// The memory balloon, after all the others.
++    balloon: bool = false,
+     /// CPUs in the device tree; more than one selects the GICv3.
+     cpu_count: u8 = 1,
+ 
+@@ -41,11 +43,12 @@
+             .port_count = cfg.ports,
+             .drive_count = @intCast(@min(cfg.drives.len, config.max_drive_devices)),
+             .eth_count = @intCast(@min(cfg.eths.len, config.max_eth_devices)),
++            .balloon = cfg.balloon,
+         };
+     }
+ 
+     pub fn virtioCount(self: RuntimeDevices) u8 {
+-        return self.console_count + @intFromBool(self.port_count > 0) + self.eth_count + self.drive_count + self.fs_count;
++        return self.console_count + @intFromBool(self.port_count > 0) + self.eth_count + self.drive_count + self.fs_count + @intFromBool(self.balloon);
+     }
+ };
+ 
+--- a/src/tinyarm/config.zig
++++ b/src/tinyarm/config.zig
+@@ -194,6 +194,8 @@
+     entry: ?u64 = null,
+     /// PL011 UARTs: 0x0900_0000 (console channel 0), 0x0904_0000 (channel 1).
+     uarts: u8 = 1,
++    /// A memory balloon on the Linux machine (virtio_runtime.zig, "Balloon").
++    balloon: bool = false,
+     /// A virtio entropy device, and its transport (null: the first free).
+     rng: bool = false,
+     rng_slot: ?u8 = null,
+@@ -320,6 +322,7 @@
+         var entry: ?u64 = null;
+         var uarts: u8 = 1;
+         var cpus: u32 = 1;
++        var balloon = false;
+         var rng = false;
+         var rng_slot: ?u8 = null;
+         errdefer {
+@@ -401,6 +404,8 @@
+                 const count = try self.parseInteger();
+                 if (count > max_uarts) return error.TooManyUarts;
+                 uarts = @intCast(count);
++            } else if (std.mem.eql(u8, key, "balloon")) {
++                balloon = try self.parseBool();
+             } else if (std.mem.eql(u8, key, "rng")) {
+                 rng = true;
+                 rng_slot = try self.parseRng();
+@@ -489,6 +494,7 @@
+             .entry = entry,
+             .cpus = cpus,
+             .uarts = uarts,
++            .balloon = balloon,
+             .rng = rng,
+             .rng_slot = rng_slot,
+             .displays = owned_displays,
+--- a/src/tinyarm/devices.zig
++++ b/src/tinyarm/devices.zig
+@@ -22,6 +22,8 @@
+     @"9p",
+     /// Entropy source: the guest's buffers are filled with random bytes.
+     rng,
++    /// Memory the guest lends to the host: a snapshot leaves it out.
++    balloon,
+ };
+ 
+ pub const NetDeviceSpec = struct {
+@@ -68,6 +70,8 @@
+     queue_num_max: u32 = 0,
+     device_id: u32,
+     vendor_id: u32 = 0xffff,
++    /// How often the driver has reset the device: what it lent before is void.
++    resets: u32 = 0,
+     device_features: u32 = 0,
+     config_space: [config_space_size]u8 = @splat(0),
+ 
+@@ -139,6 +143,18 @@
+         return dev;
+     }
+ 
++    /// Queue 0 lends pages, queue 1 takes them back: arrays of 32-bit page
++    /// numbers. The guest asks before it uses a page again
++    /// (MUST_TELL_HOST), and takes pages back by itself before it would end a
++    /// program for want of memory (DEFLATE_ON_OOM).
++    pub fn balloon(irq_num: u32) VirtioDevice {
++        var dev = VirtioDevice.init(.balloon, irq_num, 5);
++        dev.queue_count = 2;
++        dev.device_features = 1 << 0 | 1 << 2;
++        dev.configureQueues();
++        return dev;
++    }
++
+     pub fn rng(irq_num: u32) VirtioDevice {
+         var dev = VirtioDevice.init(.rng, irq_num, 4);
+         dev.queue_count = 1;
+@@ -199,6 +215,7 @@
+     }
+ 
+     fn reset(self: *VirtioDevice) void {
++        self.resets +%= 1;
+         self.status = 0;
+         self.queue_sel = 0;
+         self.device_features_sel = 0;
+@@ -232,6 +249,12 @@
+                     queue.num_max = blk_queue_num;
+                 }
+             },
++            .balloon => {
++                for (&self.queues) |*queue| {
++                    queue.num = 64;
++                    queue.num_max = 64;
++                }
++            },
+             .@"9p" => {
+                 for (&self.queues) |*queue| {
+                     queue.num = ninep_queue_num;
+@@ -876,6 +899,7 @@
+     pub const Consoles = struct {
+         count: u8 = config.default_console_devices,
+         ports: u8 = 0,
++        balloon: bool = false,
+     };
+ 
+     pub fn init(allocator: std.mem.Allocator, drive_sizes: []const u64, net_devices: []const NetDeviceSpec) !DeviceBus {
+@@ -908,6 +932,10 @@
+             try devices.append(allocator, VirtioDevice.nineP(irq, tag));
+             irq += 1;
+         }
++        if (consoles.balloon) {
++            try devices.append(allocator, VirtioDevice.balloon(irq));
++            irq += 1;
++        }
+ 
+         return .{
+             .clint = Clint.initRealTime(),
+@@ -1169,6 +1197,13 @@
+             if (index == block_index) return dev.enableBlockDiscard();
+             index += 1;
+         }
++    }
++
++    /// The device's configuration has changed.
++    pub fn raiseVirtioConfigInterrupt(self: *DeviceBus, dev: *VirtioDevice) void {
++        dev.int_status |= 2;
++        self.plic.setIrq(dev.irq_num, true);
++        self.syncVirtioGicIrq(dev);
+     }
+ 
+     pub fn raiseVirtioUsedBufferInterrupt(self: *DeviceBus, dev: *VirtioDevice) void {
+--- a/src/tinyarm/main.zig
++++ b/src/tinyarm/main.zig
+@@ -762,7 +762,7 @@
+ }
+ 
+ fn consolesOf(devices: boot.RuntimeDevices) devmod.DeviceBus.Consoles {
+-    return .{ .count = devices.console_count, .ports = devices.port_count };
++    return .{ .count = devices.console_count, .ports = devices.port_count, .balloon = devices.balloon };
+ }
+ 
+ /// Guest RAM of the `virt` machine with the config's images and words in it.
+--- a/src/tinyarm/snapshot.zig
++++ b/src/tinyarm/snapshot.zig
+@@ -66,7 +66,8 @@
+ /// 2: 16 console channels and a 128-line GIC (was 8 consoles, 64 lines).
+ /// 3: multi-core machines (core count, every core, GICv3).
+ /// 4: consoles and the multiport console from the config, its port state.
+-const machine_format = 4;
++/// 5: the memory balloon's pages.
++const machine_format = 5;
+ 
+ /// Changes whenever the raw-saved types change shape, so a snapshot from
+ /// another build is rejected instead of misread.
+@@ -210,7 +211,7 @@
+         const zero: [@sizeOf(Header)]u8 = @splat(0);
+         try fresh.writePositionalAll(io, &zero, 0);
+         try fresh.writePositionalAll(io, state, header_size);
+-        try writeRamSparse(io, fresh, ram, ram_offset, &stats);
++        try writeRamSparse(io, fresh, ram, ram_offset, machine.runtime.lentPages(machine.devices), &stats);
+         try writeHeader(io, fresh, sparse_magic, pack_identity, ram.len, ram_offset, state.len);
+         stats.ram_ns = @intCast(std.Io.Timestamp.now(io, .awake).toNanoseconds() - t1);
+         return stats;
+@@ -242,14 +243,18 @@
+     try file.writePositionalAll(io, std.mem.asBytes(&header), 0);
+ }
+ 
+-fn writeRamSparse(io: std.Io, file: std.Io.File, ram: []const u8, ram_offset: u64, stats: *SaveStats) !void {
++/// `lent`: a bit for each page that is left out without looking at it. To read
++/// a page nobody has used would make the host give it memory.
++fn writeRamSparse(io: std.Io, file: std.Io.File, ram: []const u8, ram_offset: u64, lent: []const u32, stats: *SaveStats) !void {
+     var file_pos: u64 = ram_offset;
+     var run_start: ?usize = null;
+     var at: usize = 0;
+     stats.pages_read = ram.len / std.heap.pageSize();
+     while (at < ram.len) : (at += sparse_page_size) {
+         const end = @min(at + sparse_page_size, ram.len);
+-        const keep = !isZero(@alignCast(ram[at..end]));
++        const index = at / sparse_page_size;
++        const skip = index / 32 < lent.len and lent[index / 32] >> @intCast(index % 32) & 1 != 0;
++        const keep = !skip and !isZero(@alignCast(ram[at..end]));
+         if (keep) {
+             if (run_start == null) run_start = at;
+         } else if (run_start) |start| {
+@@ -583,12 +588,21 @@
+     src[96 * 1024 + 17] = 0x42;
+ 
+     var stats: SaveStats = .{};
+-    try writeRamSparse(io, file, src, ram_alignment, &stats);
++    try writeRamSparse(io, file, src, ram_alignment, &.{}, &stats);
+     try std.testing.expectEqual(@as(u64, 4), stats.writes); // 2 runs * (hdr + data)
+     try std.testing.expectEqual(@as(u64, 2 * 16 + 8192 + 4096), stats.bytes_written);
+ 
+     const dst = try allocator.alignedAlloc(u8, .@"8", ram_len);
+     defer allocator.free(dst);
++    @memset(dst, 0);
++    try readRamSparse(io, file, ram_alignment, dst);
++    try std.testing.expectEqualSlices(u8, src, dst);
++
++    // The page at 96 KiB is lent to the host: it is not looked at.
++    var fewer: SaveStats = .{};
++    try writeRamSparse(io, file, src, ram_alignment, &.{1 << 24}, &fewer);
++    try std.testing.expectEqual(@as(u64, 16 + 8192), fewer.bytes_written);
++    src[96 * 1024 + 17] = 0;
+     @memset(dst, 0);
+     try readRamSparse(io, file, ram_alignment, dst);
+     try std.testing.expectEqualSlices(u8, src, dst);
+--- a/src/tinyarm/virtio_runtime.zig
++++ b/src/tinyarm/virtio_runtime.zig
+@@ -232,6 +232,12 @@
+     /// Input for ports from host stdin (MTMUX `I` frames); the C API's is in embed.
+     port_input_queues: [config.max_ports]std.ArrayList(u8) = @splat(.empty),
+     ports: PortsState = .{},
++    /// Balloon: a bit for each page of RAM the guest has lent (empty until it lends one).
++    balloon_lent: []u32 = &.{},
++    /// VirtioDevice.resets of the driver that lent them.
++    balloon_resets: u32 = 0,
++    /// Pages the host asks for, not yet told to the guest.
++    balloon_target: ?u32 = null,
+     /// max_nr_ports of the multiport console (the config's `ports`).
+     port_count: usize = 0,
+     /// The guest output's current line (its first acceptance_line.len bytes),
+@@ -315,6 +321,7 @@
+         self.mux_scratch.deinit(self.allocator);
+         self.stdin_mux_scratch.deinit(self.allocator);
+         self.tx_scratch.deinit(self.allocator);
++        self.allocator.free(self.balloon_lent);
+         for (&self.console_input_queues) |*queue| queue.deinit(self.allocator);
+         for (&self.port_input_queues) |*queue| queue.deinit(self.allocator);
+     }
+@@ -333,6 +340,9 @@
+             @as(u8, @intFromBool(self.acceptance_seen_alpine)) << 2);
+         for (&self.ninep_backends) |*backend| try backend.writeSnapshot(w);
+         try w.writeAll(std.mem.asBytes(&self.ports));
++        try w.writeInt(u32, self.balloon_resets, .little);
++        try w.writeInt(u32, @intCast(self.balloon_lent.len), .little);
++        try w.writeAll(std.mem.sliceAsBytes(self.balloon_lent));
+     }
+ 
+     pub fn readSnapshot(self: *Runtime, r: *std.Io.Reader) !void {
+@@ -347,8 +357,74 @@
+         self.acceptance_seen_alpine = seen & 4 != 0;
+         for (&self.ninep_backends) |*backend| try backend.readSnapshot(self.allocator, self.io, r);
+         @memcpy(std.mem.asBytes(&self.ports), try r.take(@sizeOf(PortsState)));
++        self.balloon_resets = try r.takeInt(u32, .little);
++        const words = try r.takeInt(u32, .little);
++        const lent = try r.take(@as(usize, words) * 4);
++        self.allocator.free(self.balloon_lent);
++        self.balloon_lent = &.{};
++        self.balloon_lent = try self.allocator.alloc(u32, words);
++        @memcpy(std.mem.sliceAsBytes(self.balloon_lent), lent);
+     }
+ 
++    /// The pages of RAM a snapshot leaves out: nobody uses them until the guest
++    /// asks for them back, and their contents do not matter to it.
++    pub fn lentPages(self: *const Runtime, bus: *const devices.DeviceBus) []const u32 {
++        for (bus.virtio) |*dev| {
++            if (dev.kind == .balloon) return if (dev.resets == self.balloon_resets) self.balloon_lent else &.{};
++        }
++        return &.{};
++    }
++
++    /// Tells the guest how many pages to lend (host input: `B|<pages>`).
++    fn serviceBalloonTarget(self: *Runtime, mem: *memory.MachineMemory) void {
++        const pages = self.balloon_target orelse return;
++        const bus = mem.devices orelse return;
++        self.balloon_target = null;
++        for (bus.virtio) |*dev| {
++            if (dev.kind != .balloon) continue;
++            std.mem.writeInt(u32, dev.config_space[0..4], pages, .little);
++            bus.raiseVirtioConfigInterrupt(dev);
++        }
++    }
++
++    /// virtio-balloon: pages lent (queue 0) or asked back (queue 1).
++    fn serviceBalloon(
++        self: *Runtime,
++        mem: *memory.MachineMemory,
++        bus: *devices.DeviceBus,
++        dev: *devices.VirtioDevice,
++        queue_index: u32,
++        queue: *devices.VirtioDevice.Queue,
++        desc_index: u16,
++        stats: virtq.ChainStats,
++    ) !void {
++        if (self.balloon_lent.len == 0) {
++            self.balloon_lent = try self.allocator.alloc(u32, std.math.divCeil(usize, mem.ram.len, 32 * 4096) catch unreachable);
++            @memset(self.balloon_lent, 0);
++            self.balloon_resets = dev.resets;
++        } else if (self.balloon_resets != dev.resets) {
++            @memset(self.balloon_lent, 0);
++            self.balloon_resets = dev.resets;
++        }
++        var numbers: [256]u32 = undefined;
++        const size: usize = @intCast(stats.read_size);
++        var at: usize = 0;
++        while (at + 4 <= size) {
++            const bytes = std.mem.sliceAsBytes(&numbers)[0..@min(size - at & ~@as(usize, 3), @sizeOf(@TypeOf(numbers)))];
++            try virtq.copyFromChain(mem, queue, desc_index, @intCast(at), bytes);
++            for (numbers[0 .. bytes.len / 4]) |number| {
++                const page = @as(u64, number) -% (boot.ram_base_addr >> 12);
++                if (page >= mem.ram.len / 4096) continue;
++                const mask = @as(u32, 1) << @intCast(page % 32);
++                const word = &self.balloon_lent[@intCast(page / 32)];
++                if (queue_index == 0) word.* |= mask else word.* &= ~mask;
++            }
++            at += bytes.len;
++        }
++        try virtq.consume(mem, queue, desc_index, 0);
++        bus.raiseVirtioUsedBufferInterrupt(dev);
++    }
++
+     pub fn setIo(self: *Runtime, io: std.Io) void {
+         self.io = io;
+     }
+@@ -410,6 +486,7 @@
+             cpu.power_down = true;
+             return;
+         }
++        self.serviceBalloonTarget(mem);
+         // Every device request the guest has queued so far is serviced
+         // (block writes are on the host file), so the machine and its
+         // writable drives agree here.
+@@ -589,6 +666,7 @@
+                 .net => if (!try self.serviceNetworkTx(mem, bus, dev, queue, desc_index, stats)) break,
+                 .console => try self.serviceConsoleOutput(mem, bus, notify.virtio_index, dev, queue, desc_index, stats),
+                 .rng => try self.serviceEntropy(mem, bus, dev, queue, desc_index, stats),
++                .balloon => try self.serviceBalloon(mem, bus, dev, notify.queue_index, queue, desc_index, stats),
+                 .ports => try self.servicePortTransmit(mem, bus, dev, notify.queue_index, queue, desc_index, stats),
+                 .@"9p" => {
+                     if (cpu_profile_options.runtime_profile_enabled) {
+@@ -1432,6 +1510,12 @@
+             return;
+         }
+ 
++        // Memory balloon: `B|<pages>` is how many pages the guest shall lend.
++        if (std.mem.eql(u8, kind, "B")) {
++            self.balloon_target = std.fmt.parseInt(u32, parts.next() orelse return, 10) catch return;
++            return;
++        }
++
+         const channel_text = parts.next() orelse return;
+         const channel = std.fmt.parseInt(usize, channel_text, 10) catch return;
+         const port = embed.portOfChannel(channel);
+@@ -2836,4 +2920,70 @@
+     try std.testing.expectEqual(@as(u16, 4), try guest.used(2));
+     try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0, console_port_remove, 0, 0, 0 }, try guest.received(2, 3));
+     try std.testing.expect(!runtime.ports.ports[1].open);
++}
++
++test "balloon: pages are lent, taken back, kept in a snapshot and void after a reset" {
++    const allocator = std.testing.allocator;
++    const base = boot.ram_base_addr;
++    var runtime = Runtime{
++        .allocator = allocator,
++        .io = std.testing.io,
++        .blocks = &.{},
++        .ninep_backends = defaultNinePBackends(std.testing.io, &.{}),
++    };
++    defer runtime.deinit();
++    defer embed.endRun();
++
++    var bus = try devices.DeviceBus.initWithConsoles(allocator, .{ .count = 1, .balloon = true }, &.{}, &.{});
++    defer bus.deinit(allocator);
++    var low: [16]u8 = @splat(0);
++    const ram = try allocator.alloc(u8, 64 * 4096);
++    defer allocator.free(ram);
++    @memset(ram, 0);
++    var mem = memory.MachineMemory{ .low_ram = &low, .ram = ram, .devices = &bus };
++    const dev = &bus.virtio[bus.virtio.len - 1];
++    try std.testing.expectEqual(devices.VirtioKind.balloon, dev.kind);
++    for (0..2) |index| {
++        const ring = base + index * 0x1000;
++        dev.queues[index] = .{ .ready = 1, .num = 4, .desc_addr = ring, .avail_addr = ring + 0x100, .used_addr = ring + 0x200 };
++    }
++
++    // The host's wish reaches the driver as a change of the configuration.
++    try runtime.consumeHostStdinBytes("\x1eMTMUX1|B|40\n");
++    runtime.serviceBalloonTarget(&mem);
++    try std.testing.expectEqual(@as(u32, 40), std.mem.readInt(u32, dev.config_space[0..4], .little));
++    try std.testing.expectEqual(@as(u32, 2), dev.int_status & 2);
++
++    const Guest = struct {
++        fn tell(rt: *Runtime, m: *memory.MachineMemory, d: *devices.VirtioDevice, index: u32, turn: u16, numbers: []const u32) !void {
++            const queue = &d.queues[index];
++            const at = base + 0x3000;
++            for (numbers, 0..) |number, i| try m.writeInt(u32, at + 4 * i, number);
++            try writeDesc(m, queue.*, 0, .{ .addr = at, .len = @intCast(4 * numbers.len), .flags = 0, .next = 0 });
++            try m.writeInt(u16, queue.avail_addr + 4 + 2 * @as(u64, turn % 4), 0);
++            try m.writeInt(u16, queue.avail_addr + 2, turn + 1);
++            const stats = try virtq.chainStats(m, queue, 0);
++            try rt.serviceBalloon(m, m.devices.?, d, index, queue, 0, stats);
++        }
++    };
++    const first: u32 = base >> 12;
++    // Page 10, 33 and 63; numbers outside of RAM are ignored.
++    try Guest.tell(&runtime, &mem, dev, 0, 0, &.{ first + 10, first + 33, first + 63, first + 64, 0, 0xffff_ffff });
++    try std.testing.expectEqualSlices(u32, &.{ 1 << 10, 1 << 1 | 1 << 31 }, runtime.lentPages(&bus));
++    try Guest.tell(&runtime, &mem, dev, 1, 0, &.{first + 33});
++    try std.testing.expectEqualSlices(u32, &.{ 1 << 10, 1 << 31 }, runtime.lentPages(&bus));
++
++    var out: std.Io.Writer.Allocating = .init(allocator);
++    defer out.deinit();
++    try runtime.writeSnapshot(&out.writer);
++    @memset(runtime.balloon_lent, 0);
++    var in: std.Io.Reader = .fixed(out.written());
++    try runtime.readSnapshot(&in);
++    try std.testing.expectEqualSlices(u32, &.{ 1 << 10, 1 << 31 }, runtime.lentPages(&bus));
++
++    // A driver that starts again has lent nothing.
++    dev.resets +%= 1;
++    try std.testing.expectEqual(@as(usize, 0), runtime.lentPages(&bus).len);
++    try Guest.tell(&runtime, &mem, dev, 0, 1, &.{first + 5});
++    try std.testing.expectEqualSlices(u32, &.{ 1 << 5, 0 }, runtime.lentPages(&bus));
+ }

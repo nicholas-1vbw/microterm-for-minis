@@ -2,9 +2,9 @@ ARG BUSYBOX_VERSION=1.37.0
 ARG RUNC_VERSION=v1.4.2
 ARG E2FSPROGS_VERSION=1.47.2
 # The kernel: a kernel.org release tarball (checked against its sha256),
-# with the patches in assets/patches/linux applied in order (there are none:
-# it is stock). LOCALVERSION is appended to the release (uname -r), e.g.
-# "-minis.1" -> 7.4.0-minis.1.
+# with the patches in assets/patches/linux applied in order (here: those in
+# sources/patches). LOCALVERSION is appended to the release (uname -r), e.g.
+# "-minis.2" -> 7.4.0-minis.2.
 ARG LINUX_VERSION=7.4
 ARG LINUX_SHA256=59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6
 ARG LINUX_LOCALVERSION=

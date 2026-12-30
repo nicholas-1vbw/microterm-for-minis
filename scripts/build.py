@@ -59,7 +59,8 @@ def upstream(name, dst):
         run('git', 'fetch', '--no-tags', '--depth=1', mirror, rev, cwd=repo)
     dst.mkdir()
     with tempfile.TemporaryFile() as archive:
-        run('git', 'archive', '--format=tar', rev, cwd=repo, stdout=archive)
+        # With git-lfs installed: not the 60 MB of specifications that no build needs.
+        run('git', 'archive', '--format=tar', rev, cwd=repo, stdout=archive, env=dict(os.environ, GIT_LFS_SKIP_SMUDGE='1'))
         archive.seek(0)
         run('tar', '-xf', '-', cwd=dst, stdin=archive)
     return dst
@@ -85,6 +86,7 @@ def emulator(work, dest):
     web = upstream('microterm', work/'microterm')
     apply(arm, 'emulator.patch')
     apply(arm, 's16.patch')
+    apply(arm, 'balloon.patch')
     if os.environ.get('DIRECT_ZIG') == '1':
         run('sh', ROOT/'scripts/zig-direct.sh', cwd=arm)
     else:
@@ -118,6 +120,8 @@ def prepare_image(arm, web):
         path.write_text(text.replace(old, new))
     conf = arm / 'layers-converter/assets/config/tinyarm/linux_arm64_config'
     shutil.copyfile(ROOT/'sources/linux_arm64_config', conf)
+    for patch in sorted((ROOT/'sources/patches').glob('*.patch')):
+        shutil.copyfile(patch, arm/'layers-converter/assets/patches/linux'/patch.name)
     init = web/'scripts/init-overlay/datadisk.go'
     edit(init, 'exec.Command("/bin/sh", "-c", "test -x /sbin/init && test -x /usr/local/bin/microterm-ctl")',
          'exec.Command("/usr/local/bin/minis-agent", "--check")')
@@ -137,7 +141,8 @@ def new_image(work, dest):
     run('docker', 'build', '--platform', 'linux/arm64', '-t', image, context)
     env = dict(os.environ, TINYARM_DIR=str(arm), EXT4_TEMPLATE_DOCKER_IMAGE='alpine:3.25',
                PACK_NO_RUNC='1', NO_VMTOUCH='true', NO_BINFMT='true', VM_MEMORY_SIZE_MB='1024',
-               VM_CONSOLES='2', VM_PORTS='4', BROTLI_LEVEL='0', LINUX_LOCALVERSION='-minis.1',
+               VM_CONSOLES='2', VM_PORTS='4', BROTLI_LEVEL='0', LINUX_LOCALVERSION='-minis.2',
+               VM_CONFIG_EXTRA='    balloon: true,',
                LABEL='Minis machine', TMPDIR=str(work))
     pack = work/'pack'
     run('bash', web/'scripts/build-ext4-template.sh', dest/'microterm-ext4-template.mtsparse.gz', env=env)
